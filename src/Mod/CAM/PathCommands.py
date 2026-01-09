@@ -31,7 +31,9 @@ from PathScripts.PathUtils import loopdetect
 from PathScripts.PathUtils import wiredetect
 from PathScripts.PathUtils import horizontalEdgeLoop
 from PathScripts.PathUtils import tangentEdgeLoop
+from PathScripts.PathUtils import horizontalFacesAtHeight
 from PathScripts.PathUtils import horizontalFaceLoop
+from PathScripts.PathUtils import innerEdgesFromFace
 from PathScripts.PathUtils import addToJob
 from PathScripts.PathUtils import findParentJob
 
@@ -63,7 +65,8 @@ class _CommandSelectLoop:
             "ToolTip": QT_TRANSLATE_NOOP(
                 "CAM_SelectLoop",
                 "Completes the selection of edges or faces that form a loop"
-                "\n\nSelect faces: searching loop faces which form the walls."
+                "\n\nSelect vertical faces: searching loop faces which form the walls."
+                "\n\nSelect horizontal face: searching inner edges of the face or coplanar faces."
                 "\n\nSelect one edge: searching loop edges in horizontal plane"
                 "\nor wire which contain selected edge."
                 "\n\nSelect two edges: searching loop edges in wires of the shape"
@@ -97,8 +100,14 @@ class _CommandSelectLoop:
 
         elif all(isinstance(sub, Part.Face) for sub in subs):
             # face(s) selected
-            if all(Path.Geom.isVertical(face) for face in subs):
-                names = horizontalFaceLoop(obj, subs, subNames)
+            edges = innerEdgesFromFace(obj, subs[0])
+            if not edges:
+                if all(Path.Geom.isVertical(face) for face in subs):
+                    names = horizontalFaceLoop(obj, subs, subNames)
+                elif Path.Geom.isHorizontal(subs[0]):
+                    names = horizontalFacesAtHeight(obj, subs[0].CenterOfMass.z)
+                if not names:
+                    edges = [e for sub in subs for e in sub.Edges]
 
         elif isinstance(subs[0], Part.Edge):
             if len(subs) == 1:
@@ -118,14 +127,19 @@ class _CommandSelectLoop:
         if edges and not names:
             hashList = [e.hashCode() for e in edges]
             objEdges = obj.Shape.Edges
-            names = [f"Edge{i + 1}" for i, e in enumerate(objEdges) if e.hashCode() in hashList]
+            names = [f"Edge{i}" for i, e in enumerate(objEdges, 1) if e.hashCode() in hashList]
 
         if names:
             FreeCADGui.Selection.clearSelection()
             FreeCADGui.Selection.addSelection(obj, names)
             return
 
-        Path.Log.warning(translate("CAM_SelectLoop", "Closed loop detection failed."))
+        Path.Log.warning(
+            translate(
+                "CAM_SelectLoop",
+                "Closed loop detection failed. This type of selection not supported yet.",
+            )
+        )
 
 
 if FreeCAD.GuiUp:

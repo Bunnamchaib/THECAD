@@ -218,6 +218,27 @@ def tangentEdgeLoop(obj, edge1, edge2):
     return None
 
 
+def innerEdgesFromFace(obj, face):
+    """innerEdgesFromFace(obj, face) ... returns a list of inner edges from face."""
+    outerHash = [e.hashCode() for e in face.OuterWire.Edges]
+    edges = [e for e in face.Edges if e.hashCode() not in outerHash]
+
+    return edges
+
+
+def horizontalFacesAtHeight(obj, z, tol=0.01):
+    """horizontalCoplanarFaces(obj, z) ... returns a list of face names with requested height."""
+    names = [
+        f"Face{i}"
+        for i, f in enumerate(obj.Shape.Faces, 1)
+        if Path.Geom.isHorizontal(f) and Path.Geom.isRoughly(f.CenterOfMass.z, z, tol)
+    ]
+    if len(names) > 1:
+        return names
+
+    return None
+
+
 def horizontalFaceLoop(obj, faces, subNames):
     """horizontalFaceLoop(obj, faces, subNames) ... returns a list of face names
     which form the walls of a vertical hole face is a part of.
@@ -242,11 +263,11 @@ def horizontalFaceLoop(obj, faces, subNames):
 
         # find all vertical faces that share an edges
         names = []
-        for i, f in enumerate(objFaces):
+        for i, f in enumerate(objFaces, 1):
             if not Path.Geom.isVertical(f):
                 continue
             if any(e.hashCode() in hashes for e in f.Edges):
-                names.append(f"Face{i + 1}")
+                names.append(f"Face{i}")
 
         if not names or not all(f in names for f in subNames):
             # not all selected faces in list of candidates faces
