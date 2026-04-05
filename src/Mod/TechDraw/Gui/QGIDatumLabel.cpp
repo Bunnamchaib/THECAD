@@ -153,7 +153,6 @@ void QGIDatumLabel::snapPosition(QPointF& pos)
     // Angles
     // Radius & Diameter
     std::string type = dim->Type.getValueAsString();
-    Base::Console().message("%s\n",type);
 
     if (type == "Distance" || type == "DistanceX" || type == "DistanceY") {
         // 1 - We try to snap the label to its center position.
@@ -394,8 +393,6 @@ void QGIDatumLabel::snapPosition(QPointF& pos)
                     double rSelf = selfLen - offsetSelf;
 
                     if (rNbr <= 0.0 || rSelf <= 0.0) continue;
-
-                    Base::Console().message("point 4\n");
 
                     bool nbrEdge = std::fabs(nbrEndAngle - startAngle) < Precision::Angular()
                         || std::fabs(nbrStartAngle - endAngle) < Precision::Angular();
