@@ -79,6 +79,8 @@ void WorkbenchManipulator::setupEditModeToolbar(Gui::ToolBarItem* toolBar)
     editTb->setCommand("Sketcher3D Edit");
     *editTb << "Sketcher3D_CreatePoint"
             << "Sketcher3D_CreateLine"
-            << "Sketcher3D_CreatePolyline";
+            << "Sketcher3D_CreatePolyline"
+            << "Separator"
+            << "Sketcher3D_ConstrainCoincident";
 }
 
