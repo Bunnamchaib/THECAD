@@ -27,6 +27,7 @@
 #include <Base/PyObjectBase.h>
 
 #include "PropertyConstraint3DList.h"
+#include "Sketch3DObject.h"
 
 
 namespace Sketcher3D
@@ -48,6 +49,7 @@ PyMOD_INIT_FUNC(Sketcher3D)
     PyObject* mod = Sketcher3D::initModule();
 
     Sketcher3D::PropertyConstraint3DList::init();
+    Sketcher3D::Sketch3DObject::init();
 
     Base::Console().log("Greping Sketcher3D module... done\n");
 
