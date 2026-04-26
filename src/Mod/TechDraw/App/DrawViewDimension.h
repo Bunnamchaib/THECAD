@@ -96,6 +96,10 @@ public:
 
     Part::PropertyTopoShapeList SavedGeometry;
     App::PropertyVectorList BoxCorners;
+    // Per-sub geometric fingerprints kept 1:1 with References2D.SubValues so a
+    // dimension can re-locate its target edge/vertex after the projected edge
+    // indices change (issue #19871 -- HLR projector toggle, minor source edits).
+    App::PropertyStringList ReferenceFingerprints2D;
     App::PropertyBool UseActualArea;
 
     App::PropertyBool UseAreaLeaderPoint;
@@ -261,6 +265,10 @@ protected:
 
     bool okToProceed();
     void updateSavedGeometry();
+    // Issue #19871: fingerprint-based 2D reference repair.
+    void captureFingerprints2D();
+    void updateFingerprints2D();
+    bool tryReconcileReferences2D();
 
     bool validateReferenceForm() const;
     bool autocorrectReferences();
