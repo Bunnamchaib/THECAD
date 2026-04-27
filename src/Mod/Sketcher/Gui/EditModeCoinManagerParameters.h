@@ -139,6 +139,9 @@ struct DrawingParameters
     int constraintIconSize = 15;  // Size of constraint icons
     int markerSize = 7;           // Size used for markers
 
+    // hidden axis line and origin point transparency.
+    float hiddenAxisTransparency = 0.7f;
+
     int CurveWidth = 2;             // width of normal edges
     int ConstructionWidth = 1;      // width of construction edges
     int InternalWidth = 1;          // width of internal edges
@@ -413,6 +416,10 @@ struct EditModeScenegraphNodes
     SoCoordinate3* OriginPointCoordinate;
     SoMarkerSet* OriginPointSet;
     SoDrawStyle* OriginPointDrawStyle;
+
+    // hidden origin pass for transparency
+    SoMaterial* OriginPointMaterialHidden;
+    SoMarkerSet* OriginPointSetHidden;
     //@}
 
     /** @name Curve nodes*/
@@ -435,6 +442,12 @@ struct EditModeScenegraphNodes
     SoCoordinate3* RootCrossCoordinate;
     SoLineSet* RootCrossSet;
     SoDrawStyle* RootCrossDrawStyle;
+
+    // hidden axis pass for transparency
+    SoMaterial* RootCrossMaterialsHiddenH;
+    SoLineSet* RootCrossSetHiddenH;
+    SoMaterial* RootCrossMaterialsHiddenV;
+    SoLineSet* RootCrossSetHiddenV;
     //@}
 
     /** @name Temporal edit curve nodes - For geometry creation */

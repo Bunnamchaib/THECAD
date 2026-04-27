@@ -593,6 +593,17 @@ void EditModeGeometryCoinManager::updateGeometryColor(
     }
 
     editModeScenegraphNodes.RootCrossMaterials->diffuseColor.finishEditing();
+
+    // set color in the hidden pass
+    editModeScenegraphNodes.RootCrossMaterialsHiddenH->diffuseColor.setValue(
+        editModeScenegraphNodes.RootCrossMaterials->diffuseColor[0]
+    );
+    editModeScenegraphNodes.RootCrossMaterialsHiddenV->diffuseColor.setValue(
+        editModeScenegraphNodes.RootCrossMaterials->diffuseColor[1]
+    );
+    editModeScenegraphNodes.OriginPointMaterialHidden->diffuseColor.setValue(
+        editModeScenegraphNodes.OriginPointMaterial->diffuseColor[0]
+    );
 }
 
 void EditModeGeometryCoinManager::updateGeometryLayersConfiguration()
