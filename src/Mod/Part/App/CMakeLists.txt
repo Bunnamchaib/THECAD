@@ -548,8 +548,12 @@ SET(Part_SRCS
     BRepOffsetAPI_MakeOffsetFix.h
     BSplineCurveBiArcs.cpp
     BSplineCurveBiArcs.h
+    Canonizer.cpp
+    Canonizer.h
     CrossSection.cpp
     CrossSection.h
+    Deformation.cpp
+    Deformation.h
     ExtrusionHelper.cpp
     ExtrusionHelper.h
     FuzzyHelper.cpp
