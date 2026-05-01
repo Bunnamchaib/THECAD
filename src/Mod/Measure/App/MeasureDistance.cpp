@@ -390,14 +390,19 @@ App::DocumentObjectExecReturn* MeasureDistance::execute()
     if (distanceCircleCircle(shape1, shape2)) {
         return DocumentObject::StdReturn;
     }
-    if ((subObject1->isDerivedFrom<Part::DatumPlane>() 
-        || subObject1->isDerivedFrom<Part::DatumLine>())
+    if ((subObject1->isDerivedFrom<Part::DatumPlane>() || subObject1->isDerivedFrom<Part::DatumLine>())
         && (subObject2->isDerivedFrom<Part::DatumPlane>()
-        || subObject2->isDerivedFrom<Part::DatumLine>())) {
+            || subObject2->isDerivedFrom<Part::DatumLine>())) {
 
-        auto v = App::GeoFeature::getGlobalPlacement(subObject1, subject1.getObject(),subject1.getSubName()).getPosition();
+        auto v = App::GeoFeature::getGlobalPlacement(
+                     subObject1,
+                     subject1.getObject(),
+                     subject1.getSubName()
+        )
+                     .getPosition();
         gp_Pnt ref1(v.x, v.y, v.z);
-        v = App::GeoFeature::getGlobalPlacement(subObject2, subject2.getObject(), subject2.getSubName()).getPosition();
+        v = App::GeoFeature::getGlobalPlacement(subObject2, subject2.getObject(), subject2.getSubName())
+                .getPosition();
         gp_Pnt ref2(v.x, v.y, v.z);
 
         if (distanceInfiniteInfinite(shape1, shape2, ref1, ref2)) {
