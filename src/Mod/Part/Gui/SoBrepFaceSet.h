@@ -133,13 +133,6 @@ private:
 
     void renderHighlight(SoGLRenderAction* action, SelContextPtr);
     void renderSelection(SoGLRenderAction* action, SelContextPtr, bool push = true);
-    void renderBaseMeshOverlay(
-        SoGLRenderAction* action,
-        SelContextPtr ctx,
-        const SbColor& color,
-        bool useHighlight,
-        bool onTop
-    );
 
     bool overrideMaterialBinding(SoGLRenderAction* action, SelContextPtr ctx, SelContextPtr ctx2);
 

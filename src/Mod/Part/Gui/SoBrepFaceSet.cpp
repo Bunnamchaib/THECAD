@@ -44,7 +44,6 @@
 #include <Inventor/errors/SoDebugError.h>
 #include <Inventor/misc/SoState.h>
 
-#include <Base/Color.h>
 #include <Base/Profiler.h>
 
 #include <Gui/SoFCInteractiveElement.h>
@@ -152,6 +151,31 @@ static void renderOverlayFaces(
     faceSet->GLRender(action);
 
     state->pop();
+}
+
+static void expandPartMaterialIndexToFaceMaterialIndex(
+    std::vector<int32_t>& outFaceMaterialIndex,
+    const int32_t* partTriCounts,
+    int partCount,
+    const std::vector<int32_t>& perPartMaterialIndex
+)
+{
+    outFaceMaterialIndex.clear();
+    if (!partTriCounts || partCount <= 0
+        || perPartMaterialIndex.size() < static_cast<size_t>(partCount)) {
+        return;
+    }
+
+    size_t triangleCount = 0;
+    for (int i = 0; i < partCount; ++i) {
+        triangleCount += static_cast<size_t>(std::max(partTriCounts[i], 0));
+    }
+
+    outFaceMaterialIndex.reserve(triangleCount);
+    for (int i = 0; i < partCount; ++i) {
+        const int repeats = std::max(partTriCounts[i], 0);
+        outFaceMaterialIndex.insert(outFaceMaterialIndex.end(), repeats, perPartMaterialIndex[i]);
+    }
 }
 
 }  // namespace
@@ -425,69 +449,15 @@ void SoBrepFaceSet::renderSelection(SoGLRenderAction* action, SelContextPtr ctx,
     renderOverlayFaces(action, overlayFaceSet, overlayCoordIndex, ctx->selectionColor, false);
 }
 
-void SoBrepFaceSet::renderBaseMeshOverlay(
-    SoGLRenderAction* action,
-    SelContextPtr ctx,
-    const SbColor& color,
-    bool useHighlight,
-    bool onTop
-)
+bool SoBrepFaceSet::overrideMaterialBinding(SoGLRenderAction* action, SelContextPtr ctx, SelContextPtr ctx2)
 {
-    if (!action || !ctx) {
-        return;
-    }
-
-    auto overlayCtx = std::make_shared<SelContext>();
-    if (useHighlight) {
-        if (ctx->highlightIndex < 0) {
-            return;
-        }
-        if (ctx->highlightIndex == std::numeric_limits<int>::max()) {
-            overlayCtx->selectAll();
-        }
-        else {
-            overlayCtx->selectionIndex.insert(ctx->highlightIndex);
-        }
-    }
-    else {
-        if (ctx->selectionIndex.empty()) {
-            return;
-        }
-        overlayCtx->selectionIndex = ctx->selectionIndex;
-    }
-
-    overlayCtx->colors.emplace(-1, Base::Color(color[0], color[1], color[2], 1.0f));
-
-    auto* state = action->getState();
-    state->push();
-
-    if (onTop) {
-        SoDepthBufferElement::set(state, FALSE, FALSE, SoDepthBufferElement::ALWAYS, SbVec2f(0.0f, 1.0f));
-        SoShapeStyleElement::setTransparencyType(state, SoGLRenderAction::BLEND);
-        SoLazyElement::setTransparencyType(state, SoGLRenderAction::BLEND);
-    }
-
-    SoMaterialBundle mb(action);
-    mb.sendFirst();
-
-    const bool pushed = overrideMaterialBinding(action, nullptr, overlayCtx);
-    if (this->shouldGLRender(action)) {
-        inherited::GLRender(action);
-    }
-    if (pushed) {
-        state->pop();
-    }
-
-    state->pop();
-}
-
-bool SoBrepFaceSet::overrideMaterialBinding(
-    SoGLRenderAction* action,
-    SelContextPtr /*ctx*/,
-    SelContextPtr ctx2
-)
-{
-    if (!ctx2 || ctx2->colors.empty()) {
+    // SoBrepFaceSet groups rendered triangles into topological faces via
+    // partIndex. When we can express selection/highlight through Coin state,
+    // remap those per-part colors onto the per-face material binding that
+    // SoIndexedFaceSet actually consumes during GLRender().
+    const bool hasPrimary = ctx && (ctx->isHighlighted() || !ctx->selectionIndex.empty());
+    const bool hasSecondary = ctx2 && (!ctx2->colors.empty() || !ctx2->selectionIndex.empty());
+    if (!hasPrimary && !hasSecondary) {
         return false;
     }
 
@@ -506,17 +476,26 @@ bool SoBrepFaceSet::overrideMaterialBinding(
     const int diffuseSize = element->getNumDiffuse();
     if (mb != SoMaterialBindingElement::OVERALL
         && !(mb == SoMaterialBindingElement::PER_PART && diffuseSize >= partCount)) {
+        static bool warnedUnsupportedBinding = false;
+        if (!warnedUnsupportedBinding) {
+            warnedUnsupportedBinding = true;
+            SoDebugError::postWarning(
+                "SoBrepFaceSet::overrideMaterialBinding",
+                "Unsupported material binding for Coin face remap; falling back to explicit "
+                "overlay passes. Current Part face highlighting expects OVERALL or PER_PART."
+            );
+        }
         return false;
     }
 
     const float* trans = element->getTransparencyPointer();
     const int transSize = element->getNumTransparencies();
     float trans0 = 0.0f;
-    bool hasTransparency = false;
+    bool hasBaseTransparency = false;
     if (trans && transSize > 0) {
         for (int i = 0; i < transSize; ++i) {
             if (trans[i] != 0.0f) {
-                hasTransparency = true;
+                hasBaseTransparency = true;
                 trans0 = trans[i];
                 break;
             }
@@ -525,90 +504,148 @@ bool SoBrepFaceSet::overrideMaterialBinding(
 
     state->push();
     packedColors.clear();
-    matIndex.clear();
 
-    ctx2->trans0 = trans0;
-
-    uint32_t diffuseColor = diffuse[0].getPackedValue(trans0);
-    auto globalColor = ctx2->colors.find(-1);
-    if (globalColor != ctx2->colors.end()) {
-        diffuseColor = ctx2->packColor(globalColor->second, hasTransparency);
+    if (ctx2) {
+        ctx2->trans0 = trans0;
     }
 
-    const bool singleColor = ctx2->isSingleColor(diffuseColor, hasTransparency);
-    const bool partialRender = !ctx2->selectionIndex.empty() && !ctx2->isSelectAll();
+    uint32_t diffuseColor = diffuse[0].getPackedValue(trans0);
+    int singleColor = 0;
+    if (ctx && ctx->isHighlightAll()) {
+        singleColor = 1;
+        diffuseColor = ctx->highlightColor.getPackedValue(trans0);
+    }
+    else if (ctx && ctx->isSelectAll()) {
+        diffuseColor = ctx->selectionColor.getPackedValue(trans0);
+        singleColor = ctx->isHighlighted() ? -1 : 1;
+    }
+    else if (ctx2 && ctx2->isSingleColor(diffuseColor, hasBaseTransparency)) {
+        singleColor = ctx ? -1 : 1;
+    }
 
-    if (singleColor && !partialRender) {
+    const bool partialRender = ctx2 && !ctx2->selectionIndex.empty() && !ctx2->isSelectAll();
+
+    if (singleColor > 0 && !partialRender) {
         SoMaterialBindingElement::set(state, SoMaterialBindingElement::OVERALL);
         SoOverrideElement::setMaterialBindingOverride(state, this, true);
-        if (hasTransparency) {
+        if (hasBaseTransparency) {
             SoShapeStyleElement::setTransparencyType(state, SoGLRenderAction::BLEND);
             SoLazyElement::setTransparencyType(state, SoGLRenderAction::BLEND);
         }
         packedColors.push_back(diffuseColor);
-        SoLazyElement::setPacked(state, this, 1, packedColors.data(), hasTransparency);
+        SoLazyElement::setPacked(state, this, 1, packedColors.data(), hasBaseTransparency);
         SoTextureEnabledElement::set(state, this, false);
         return true;
     }
 
+    std::vector<int32_t> perPartMaterialIndex;
+    perPartMaterialIndex.reserve(partCount);
     const uint32_t fullyTransparent = SbColor(1.0f, 1.0f, 1.0f).getPackedValue(1.0f);
 
-    if (partialRender) {
-        packedColors.push_back(fullyTransparent);
-        matIndex.resize(partCount, 0);
-
-        if (mb == SoMaterialBindingElement::OVERALL || singleColor) {
+    if (ctx && (ctx->isSelectAll() || ctx->isHighlightAll())) {
+        perPartMaterialIndex.resize(partCount, 0);
+        if (!partialRender) {
             packedColors.push_back(diffuseColor);
-            const auto visibleIndex = static_cast<int32_t>(packedColors.size() - 1);
-            for (int idx : ctx2->selectionIndex) {
-                if (idx < 0 || idx >= partCount) {
-                    continue;
+        }
+        else {
+            packedColors.push_back(fullyTransparent);
+            packedColors.push_back(diffuseColor);
+            if (ctx2) {
+                for (int idx : ctx2->selectionIndex) {
+                    if (idx >= 0 && idx < partCount) {
+                        perPartMaterialIndex[idx] = static_cast<int32_t>(packedColors.size() - 1);
+                    }
                 }
-                if (!singleColor && ctx2->applyColor(idx, packedColors, hasTransparency)) {
-                    matIndex[idx] = static_cast<int32_t>(packedColors.size() - 1);
+            }
+        }
+        if (ctx->highlightIndex >= 0 && ctx->highlightIndex < partCount) {
+            packedColors.push_back(ctx->highlightColor.getPackedValue(trans0));
+            perPartMaterialIndex[ctx->highlightIndex] = static_cast<int32_t>(packedColors.size() - 1);
+        }
+    }
+    else {
+        if (partialRender) {
+            packedColors.push_back(fullyTransparent);
+            perPartMaterialIndex.resize(partCount, 0);
+
+            if (mb == SoMaterialBindingElement::OVERALL || singleColor) {
+                packedColors.push_back(diffuseColor);
+                const auto visibleIndex = static_cast<int32_t>(packedColors.size() - 1);
+                for (int idx : ctx2->selectionIndex) {
+                    if (idx < 0 || idx >= partCount) {
+                        continue;
+                    }
+                    if (!singleColor && ctx2->applyColor(idx, packedColors, hasBaseTransparency)) {
+                        perPartMaterialIndex[idx] = static_cast<int32_t>(packedColors.size() - 1);
+                    }
+                    else {
+                        perPartMaterialIndex[idx] = visibleIndex;
+                    }
                 }
-                else {
-                    matIndex[idx] = visibleIndex;
+            }
+            else {
+                for (int idx : ctx2->selectionIndex) {
+                    if (idx < 0 || idx >= partCount) {
+                        continue;
+                    }
+                    if (!ctx2->applyColor(idx, packedColors, hasBaseTransparency)) {
+                        const float transparency = idx < transSize ? trans[idx] : trans0;
+                        packedColors.push_back(diffuse[idx].getPackedValue(transparency));
+                    }
+                    perPartMaterialIndex[idx] = static_cast<int32_t>(packedColors.size() - 1);
+                }
+            }
+        }
+        else if (mb == SoMaterialBindingElement::OVERALL || singleColor) {
+            packedColors.push_back(diffuseColor);
+            perPartMaterialIndex.resize(partCount, 0);
+
+            if (ctx2 && !singleColor) {
+                for (const auto& [idx, color] : ctx2->colors) {
+                    if (idx < 0 || idx >= partCount) {
+                        continue;
+                    }
+                    packedColors.push_back(ctx2->packColor(color, hasBaseTransparency));
+                    perPartMaterialIndex[idx] = static_cast<int32_t>(packedColors.size() - 1);
                 }
             }
         }
         else {
-            for (int idx : ctx2->selectionIndex) {
-                if (idx < 0 || idx >= partCount) {
-                    continue;
+            perPartMaterialIndex.reserve(partCount);
+            packedColors.reserve(
+                static_cast<size_t>(diffuseSize) + (ctx2 ? ctx2->colors.size() : 0) + 3
+            );
+            for (int i = 0; i < partCount; ++i) {
+                perPartMaterialIndex.push_back(i);
+                if (!ctx2 || !ctx2->applyColor(i, packedColors, hasBaseTransparency)) {
+                    const float transparency = i < transSize ? trans[i] : trans0;
+                    packedColors.push_back(diffuse[i].getPackedValue(transparency));
                 }
-                if (!ctx2->applyColor(idx, packedColors, hasTransparency)) {
-                    const float transparency = idx < transSize ? trans[idx] : trans0;
-                    packedColors.push_back(diffuse[idx].getPackedValue(transparency));
-                }
-                matIndex[idx] = static_cast<int32_t>(packedColors.size() - 1);
             }
         }
-    }
-    else if (mb == SoMaterialBindingElement::OVERALL || singleColor) {
-        packedColors.push_back(diffuseColor);
-        matIndex.resize(partCount, 0);
 
-        if (!singleColor) {
-            for (const auto& [idx, color] : ctx2->colors) {
-                if (idx < 0 || idx >= partCount) {
-                    continue;
+        if (ctx && !ctx->selectionIndex.empty()) {
+            packedColors.push_back(ctx->selectionColor.getPackedValue(trans0));
+            const auto selectedIndex = static_cast<int32_t>(packedColors.size() - 1);
+            for (int idx : ctx->selectionIndex) {
+                if (idx >= 0 && idx < partCount) {
+                    perPartMaterialIndex[idx] = selectedIndex;
                 }
-                packedColors.push_back(ctx2->packColor(color, hasTransparency));
-                matIndex[idx] = static_cast<int32_t>(packedColors.size() - 1);
             }
+        }
+        if (ctx && ctx->highlightIndex >= 0 && ctx->highlightIndex < partCount) {
+            packedColors.push_back(ctx->highlightColor.getPackedValue(trans0));
+            perPartMaterialIndex[ctx->highlightIndex] = static_cast<int32_t>(packedColors.size() - 1);
         }
     }
-    else {
-        packedColors.reserve(static_cast<std::size_t>(partCount) + ctx2->colors.size());
-        matIndex.reserve(partCount);
-        for (int i = 0; i < partCount; ++i) {
-            matIndex.push_back(i);
-            if (!ctx2->applyColor(i, packedColors, hasTransparency)) {
-                const float transparency = i < transSize ? trans[i] : trans0;
-                packedColors.push_back(diffuse[i].getPackedValue(transparency));
-            }
-        }
+
+    const int32_t* partCounts = this->partIndex.getValues(0);
+    // partIndex groups triangles into topological faces, while SoIndexedFaceSet
+    // consumes one material index per rendered triangle face.
+    expandPartMaterialIndexToFaceMaterialIndex(matIndex, partCounts, partCount, perPartMaterialIndex);
+    if (matIndex.empty()) {
+        state->pop();
+        return false;
     }
 
     const size_t num = materialIndex.getNum();
@@ -620,7 +657,10 @@ bool SoBrepFaceSet::overrideMaterialBinding(
         }
     }
 
-    SoMaterialBindingElement::set(state, this, SoMaterialBindingElement::PER_PART_INDEXED);
+    const bool usesTransparencyMask = partialRender;
+    const bool hasTransparency = hasBaseTransparency || usesTransparencyMask;
+
+    SoMaterialBindingElement::set(state, this, SoMaterialBindingElement::PER_FACE_INDEXED);
     if (hasTransparency) {
         SoShapeStyleElement::setTransparencyType(state, SoGLRenderAction::BLEND);
         SoLazyElement::setTransparencyType(state, SoGLRenderAction::BLEND);
@@ -670,7 +710,7 @@ void SoBrepFaceSet::GLRender(SoGLRenderAction* action)
             return;
         }
         inherited::GLRender(action);
-        renderBaseMeshOverlay(action, ctx, ctx->highlightColor, true, true);
+        renderHighlight(action, ctx);
         return;
     }
 
@@ -689,15 +729,19 @@ void SoBrepFaceSet::GLRender(SoGLRenderAction* action)
         state->pop();
     }
 
-    // Selection first, highlight on top.
-    if (ctx2 && !hasSecondaryColors && !ctx2->selectionIndex.empty()) {
-        renderBaseMeshOverlay(action, ctx2, ctx2->selectionColor, false, false);
-    }
-    if (ctx && !ctx->selectionIndex.empty()) {
-        renderBaseMeshOverlay(action, ctx, ctx->selectionColor, false, false);
-    }
-    if (ctx) {
-        renderBaseMeshOverlay(action, ctx, ctx->highlightColor, true, false);
+    if (!pushed) {
+        // If overrideMaterialBinding() cannot express the current material
+        // binding through Coin state, render selection and highlight with
+        // explicit overlay passes instead.
+        if (ctx2 && !hasSecondaryColors && !ctx2->selectionIndex.empty()) {
+            renderSelection(action, ctx2);
+        }
+        if (ctx && !ctx->selectionIndex.empty()) {
+            renderSelection(action, ctx);
+        }
+        if (ctx) {
+            renderHighlight(action, ctx);
+        }
     }
 
     // Optional overlay rendering for deterministic tests (and programmatic usage).
