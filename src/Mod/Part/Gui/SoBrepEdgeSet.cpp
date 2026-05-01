@@ -29,14 +29,13 @@
 #include <Inventor/SoPrimitiveVertex.h>
 #include <Inventor/actions/SoGetBoundingBoxAction.h>
 #include <Inventor/actions/SoGLRenderAction.h>
-#include <Inventor/bundles/SoMaterialBundle.h>
 #include <Inventor/details/SoLineDetail.h>
 #include <Inventor/elements/SoCoordinateElement.h>
 #include <Inventor/elements/SoDepthBufferElement.h>
 #include <Inventor/elements/SoLazyElement.h>
-#include <Inventor/elements/SoLineWidthElement.h>
 #include <Inventor/elements/SoMaterialBindingElement.h>
 #include <Inventor/elements/SoOverrideElement.h>
+#include <Inventor/elements/SoShapeStyleElement.h>
 #include <Inventor/elements/SoTextureEnabledElement.h>
 #include <Inventor/errors/SoDebugError.h>
 #include <Inventor/misc/SoState.h>
@@ -45,9 +44,8 @@
 
 #include <Gui/Selection/SoFCUnifiedSelection.h>
 #include <Gui/Selection/Selection.h>
-#include <Base/Console.h>
+#include <Base/Color.h>
 #include "SoBrepEdgeSet.h"
-#include "SoBrepFaceSet.h"
 #include "ViewProviderExt.h"
 
 #include <Gui/Inventor/So3DAnnotation.h>
@@ -79,7 +77,7 @@ static void renderOverlayLines(
     SoIndexedLineSet* lineSet,
     const int32_t* indices,
     int numIndices,
-    const SbColor& color
+    const Base::Color& color
 )
 {
     if (!action || !lineSet || !indices || numIndices <= 0) {
@@ -115,14 +113,109 @@ static void renderOverlayLines(
     applyOverlayPrimitiveState(state, lineSet);
     SoDepthBufferElement::set(state, FALSE, FALSE, SoDepthBufferElement::ALWAYS, SbVec2f(0.0f, 1.0f));
 
-    SoLazyElement::setEmissive(state, &color);
-    uint32_t packedColor = color.getPackedValue(0.0);
-    SoLazyElement::setPacked(state, lineSet, 1, &packedColor, false);
+    const SbColor sbColor(color.r, color.g, color.b);
+    const float transparency = std::max(0.0f, 1.0f - color.a);
+    const bool hasTransparency = transparency > 0.0f;
+    if (hasTransparency) {
+        SoShapeStyleElement::setTransparencyType(state, SoGLRenderAction::BLEND);
+        SoLazyElement::setTransparencyType(state, SoGLRenderAction::BLEND);
+    }
 
-    lineSet->coordIndex.setValues(0, static_cast<int>(lineIndices.size()), lineIndices.data());
+    SoLazyElement::setEmissive(state, &sbColor);
+    uint32_t packedColor = sbColor.getPackedValue(transparency);
+    SoLazyElement::setPacked(state, lineSet, 1, &packedColor, hasTransparency);
+
+    // setValues() does not shrink the field, so rewrite the overlay index
+    // array to the exact size to avoid stale segments from the previous
+    // highlight.
+    lineSet->coordIndex.setNum(static_cast<int>(lineIndices.size()));
+    int32_t* coordIndex = lineSet->coordIndex.startEditing();
+    std::copy(lineIndices.begin(), lineIndices.end(), coordIndex);
+    lineSet->coordIndex.finishEditing();
     lineSet->GLRender(action);
 
     state->pop();
+}
+
+static void renderOverlayLines(
+    SoGLRenderAction* action,
+    SoIndexedLineSet* lineSet,
+    const int32_t* indices,
+    int numIndices,
+    const SbColor& color
+)
+{
+    renderOverlayLines(
+        action,
+        lineSet,
+        indices,
+        numIndices,
+        Base::Color(color[0], color[1], color[2], 1.0f)
+    );
+}
+
+static void renderColorOverrides(
+    SoGLRenderAction* action,
+    SoIndexedLineSet* lineSet,
+    const int32_t* indices,
+    int numIndices,
+    const std::map<int, Base::Color>& colors
+)
+{
+    if (!action || !lineSet || !indices || numIndices <= 0 || colors.empty()) {
+        return;
+    }
+
+    struct ColorGroup
+    {
+        Base::Color color;
+        std::vector<int32_t> indices;
+    };
+
+    std::map<uint32_t, ColorGroup> colorGroups;
+    const auto wildcard = colors.find(-1);
+
+    int lineIndex = 0;
+    for (int i = 0; i < numIndices; ++lineIndex) {
+        const int sectionStart = i;
+        while (i < numIndices && indices[i] >= 0) {
+            ++i;
+        }
+
+        const Base::Color* color = nullptr;
+        auto it = colors.find(lineIndex);
+        if (it != colors.end()) {
+            color = &it->second;
+        }
+        else if (wildcard != colors.end()) {
+            color = &wildcard->second;
+        }
+
+        if (color) {
+            const SbColor sbColor(color->r, color->g, color->b);
+            const uint32_t key = sbColor.getPackedValue(std::max(0.0f, 1.0f - color->a));
+            auto& group = colorGroups[key];
+            if (group.indices.empty()) {
+                group.color = *color;
+            }
+            group.indices.insert(group.indices.end(), indices + sectionStart, indices + i);
+            group.indices.push_back(-1);
+        }
+
+        if (i < numIndices && indices[i] < 0) {
+            ++i;
+        }
+    }
+
+    for (const auto& [_, group] : colorGroups) {
+        renderOverlayLines(
+            action,
+            lineSet,
+            group.indices.data(),
+            static_cast<int>(group.indices.size()),
+            group.color
+        );
+    }
 }
 
 void SoBrepEdgeSet::initClass()
@@ -204,145 +297,6 @@ void SoBrepEdgeSet::GLRender(SoGLRenderAction* action)
     }
 
     bool hasColorOverride = (ctx2 && !ctx2->colors.empty());
-    if (hasColorOverride) {
-        // Special handling for edge color overrides (e.g. highlighting specific edges).
-        // We initially attempted to use the same logic as SoBrepFaceSet (setting
-        // SoMaterialBindingElement::PER_PART_INDEXED and populating SoLazyElement arrays).
-        // However, this proved brittle for SoIndexedLineSet, causing persistent crashes
-        // in SoMaterialBundle/SoGLLazyElement (SIGSEGV) due to internal Coin3D state
-        // mismatches when mixing Lit (default) and Unlit (highlighted) states.
-        //
-        // To ensure stability, we bypass the base class GLRender entirely and perform
-        // a manual dual-pass render using direct OpenGL calls:
-        // Pass 1: Render default lines using the current Coin3D state (Lighting enabled).
-        // Pass 2: Render highlighted lines with Lighting disabled to ensure bright, flat colors.
-        state->push();
-
-        const SoCoordinateElement* coords;
-        const SbVec3f* normals;
-        const int32_t* cindices;
-        const int32_t* nindices;
-        const int32_t* tindices;
-        const int32_t* mindices;
-        int numcindices;
-        SbBool normalCacheUsed;
-
-        // We request normals (true) because default lines need them for lighting
-        this->getVertexData(
-            state,
-            coords,
-            normals,
-            cindices,
-            nindices,
-            tindices,
-            mindices,
-            numcindices,
-            true,
-            normalCacheUsed
-        );
-
-        const SbVec3f* coords3d = coords->getArrayPtr3();
-
-        // Apply the default material settings (Standard Lighting/Material)
-        // This ensures default lines look correct (e.g. Black)
-        SoMaterialBundle mb(action);
-        mb.sendFirst();
-
-        // We will collect highlighted segments to render them in a second pass
-        // so we don't have to switch GL state constantly.
-        struct HighlightSegment
-        {
-            int startIndex;
-            Base::Color color;
-        };
-        std::vector<HighlightSegment> highlights;
-
-        int linecount = 0;
-        int i = 0;
-
-        // --- PASS 1: Render Default Lines (Lit) ---
-        while (i < numcindices) {
-            int startIndex = i;
-
-            // Check if this line index has an override color
-            const Base::Color* pColor = nullptr;
-            auto it = ctx2->colors.find(linecount);
-            if (it != ctx2->colors.end()) {
-                pColor = &it->second;
-            }
-            else {
-                // Check for wildcard color
-                auto it_all = ctx2->colors.find(-1);
-                if (it_all != ctx2->colors.end()) {
-                    pColor = &it_all->second;
-                }
-            }
-
-            if (pColor) {
-                // This is a highlighted line. Save it for Pass 2.
-                highlights.push_back({startIndex, *pColor});
-
-                // Skip over the indices for this line
-                while (i < numcindices && cindices[i] >= 0) {
-                    i++;
-                }
-                i++;  // skip the -1 separator
-            }
-            else {
-                // This is a default line. Render immediately with current (Lit) state.
-                glBegin(GL_LINE_STRIP);
-                while (i < numcindices) {
-                    int32_t idx = cindices[i++];
-                    if (idx < 0) {
-                        break;
-                    }
-
-                    if (idx < coords->getNum()) {
-                        if (normals) {
-                            glNormal3fv((const GLfloat*)(normals + idx));
-                        }
-                        glVertex3fv((const GLfloat*)(coords3d + idx));
-                    }
-                }
-                glEnd();
-            }
-            linecount++;
-        }
-
-        // --- PASS 2: Render Highlighted Lines (Unlit) ---
-        if (!highlights.empty()) {
-            // Disable lighting and textures so the color is flat and bright
-            glPushAttrib(GL_LIGHTING_BIT | GL_CURRENT_BIT | GL_ENABLE_BIT);
-            glDisable(GL_LIGHTING);
-            glDisable(GL_TEXTURE_2D);
-
-            for (const auto& segment : highlights) {
-                // Apply the explicit color from the map
-                // Note: FreeCAD Base::Color transparency is 0.0 (opaque) to 1.0 (transparent)
-                // OpenGL Alpha is 1.0 (opaque) to 0.0 (transparent)
-                glColor4f(segment.color.r, segment.color.g, segment.color.b, 1.0f - segment.color.a);
-
-                glBegin(GL_LINE_STRIP);
-                int j = segment.startIndex;
-                while (j < numcindices) {
-                    int32_t idx = cindices[j++];
-                    if (idx < 0) {
-                        break;
-                    }
-
-                    if (idx < coords->getNum()) {
-                        glVertex3fv((const GLfloat*)(coords3d + idx));
-                    }
-                }
-                glEnd();
-            }
-            glPopAttrib();
-        }
-
-        // Do NOT call inherited::GLRender(action). We have handled all rendering manually.
-        state->pop();
-        return;
-    }
 
     if (ctx && ctx->highlightIndex == std::numeric_limits<int>::max()) {
         if (ctx->selectionIndex.empty() || ctx->isSelectAll()) {
@@ -393,7 +347,16 @@ void SoBrepEdgeSet::GLRender(SoGLRenderAction* action)
             renderSelection(action, ctx);
         }
     }
-    if (ctx2 && !ctx2->selectionIndex.empty()) {
+    if (hasColorOverride) {
+        renderColorOverrides(
+            action,
+            overlayLineSet,
+            this->coordIndex.getValues(0),
+            this->coordIndex.getNum(),
+            ctx2->colors
+        );
+    }
+    else if (ctx2 && !ctx2->selectionIndex.empty()) {
         renderSelection(action, ctx2, false);
     }
     else if (

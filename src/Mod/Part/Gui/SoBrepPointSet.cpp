@@ -104,7 +104,12 @@ static void renderOverlayPoints(
         SoPointSizeElement::set(state, pointSet, 4.0f);
     }
 
-    pointSet->coordIndex.setValues(0, static_cast<int>(pointIndices.size()), pointIndices.data());
+    // setValues() does not shrink the field, so rewrite the overlay index array
+    // to the exact size to avoid stale points from the previous overlay render.
+    pointSet->coordIndex.setNum(static_cast<int>(pointIndices.size()));
+    int32_t* coordIndex = pointSet->coordIndex.startEditing();
+    std::copy(pointIndices.begin(), pointIndices.end(), coordIndex);
+    pointSet->coordIndex.finishEditing();
     pointSet->GLRender(action);
 
     state->pop();
