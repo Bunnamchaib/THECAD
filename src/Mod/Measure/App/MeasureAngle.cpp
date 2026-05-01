@@ -332,7 +332,8 @@ bool MeasureAngle::computeOriginEdgeEdge(TopoDS_Shape& s1, TopoDS_Shape& s2)
             return true;
         }
     }
-    if (!(isDatum1() || isDatum2()) || !location1().IsEqual(location2(), Precision::Confusion(), Precision::Angular())) {
+    if (!(isDatum1() || isDatum2())
+        || !location1().IsEqual(location2(), Precision::Confusion(), Precision::Angular())) {
         _isImgOrigin = true;
     }
 
