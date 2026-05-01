@@ -163,6 +163,9 @@ App::MeasureElementType PartMeasureTypeCb(App::DocumentObject* ob, const char* s
     }
     TopAbs_ShapeEnum shapeType = shape.ShapeType();
 
+    App::SubObjectT subject {ob, subName};
+    App::DocumentObject* subObject = subject.getSubObjectList().back();
+
     switch (shapeType) {
         case TopAbs_VERTEX: {
             return App::MeasureElementType::POINT;
@@ -173,8 +176,9 @@ App::MeasureElementType PartMeasureTypeCb(App::DocumentObject* ob, const char* s
 
             switch (curve.GetType()) {
                 case GeomAbs_Line: {
-                    return ob->isDerivedFrom<Part::Datum>() ? App::MeasureElementType::LINE
-                                                            : App::MeasureElementType::LINESEGMENT;
+                    return subObject->isDerivedFrom<Part::DatumLine>()
+                        ? App::MeasureElementType::LINE
+                        : App::MeasureElementType::LINESEGMENT;
                 }
                 case GeomAbs_Circle: {
                     return App::MeasureElementType::CIRCLE;
@@ -329,10 +333,6 @@ MeasureLengthInfoPtr MeasureLengthHandler(const App::SubObjectT& subject)
     auto origin = gprops.CentreOfMass();
 
     Base::Placement placement(Base::Vector3d(origin.X(), origin.Y(), origin.Z()), Base::Rotation());
-    if (isDatum(subject)) {
-        placement = getPlacement(subject);
-        return std::make_shared<MeasureLengthInfo>(true, 0.0, placement);
-    }
     return std::make_shared<MeasureLengthInfo>(true, getLength(shape), placement);
 }
 
