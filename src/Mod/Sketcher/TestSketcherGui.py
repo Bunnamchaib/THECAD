@@ -5,4 +5,8 @@ from SketcherTests.TestOnViewParameterGui import TestOnViewParameterGui
 from SketcherTests.TestExternalFacePreselection import TestExternalFacePreselection
 
 # Use the module so that code checkers don't complain (flake8)
-True if TestSketchPlacementUpdate and TestOnViewParameterGui and TestExternalFacePreselection else False
+(
+    True
+    if TestSketchPlacementUpdate and TestOnViewParameterGui and TestExternalFacePreselection
+    else False
+)

@@ -68,12 +68,8 @@ class TestExternalFacePreselection(unittest.TestCase):
         sketch.addGeometry(
             Part.LineSegment(FreeCAD.Vector(-20, -20, 0), FreeCAD.Vector(20, -20, 0))
         )
-        sketch.addGeometry(
-            Part.LineSegment(FreeCAD.Vector(20, -20, 0), FreeCAD.Vector(20, 20, 0))
-        )
-        sketch.addGeometry(
-            Part.LineSegment(FreeCAD.Vector(20, 20, 0), FreeCAD.Vector(-20, 20, 0))
-        )
+        sketch.addGeometry(Part.LineSegment(FreeCAD.Vector(20, -20, 0), FreeCAD.Vector(20, 20, 0)))
+        sketch.addGeometry(Part.LineSegment(FreeCAD.Vector(20, 20, 0), FreeCAD.Vector(-20, 20, 0)))
         sketch.addGeometry(
             Part.LineSegment(FreeCAD.Vector(-20, 20, 0), FreeCAD.Vector(-20, -20, 0))
         )
@@ -175,9 +171,7 @@ class TestExternalFacePreselection(unittest.TestCase):
         sa.apply(scene_root)
         path = sa.getPath()
 
-        self.assertIsNotNone(
-            path, "Could not find 'ConstraintGroup' node in scene graph"
-        )
+        self.assertIsNotNone(path, "Could not find 'ConstraintGroup' node in scene graph")
 
         # Walk up the path looking for an SoAnnotation ancestor
         found_annotation = False
@@ -210,12 +204,8 @@ class TestExternalFacePreselection(unittest.TestCase):
         self.testSketch.addGeometry(
             Part.LineSegment(FreeCAD.Vector(10, -10, 0), FreeCAD.Vector(10, 10, 0))
         )
-        self.testSketch.addConstraint(
-            Sketcher.Constraint("DistanceX", 0, 1, 0, 2, 20.0)
-        )
-        self.testSketch.addConstraint(
-            Sketcher.Constraint("DistanceY", 1, 1, 1, 2, 20.0)
-        )
+        self.testSketch.addConstraint(Sketcher.Constraint("DistanceX", 0, 1, 0, 2, 20.0))
+        self.testSketch.addConstraint(Sketcher.Constraint("DistanceY", 1, 1, 1, 2, 20.0))
         self.doc.recompute()
         self.pump(300)
 
@@ -236,9 +226,7 @@ class TestExternalFacePreselection(unittest.TestCase):
 
         # Send mouse move events
         for offset in [(0, 0), (1, 0), (0, 1)]:
-            pos = QtCore.QPoint(
-                hover_pos.x() + offset[0], hover_pos.y() + offset[1]
-            )
+            pos = QtCore.QPoint(hover_pos.x() + offset[0], hover_pos.y() + offset[1])
             event = QtGui.QMouseEvent(
                 QtCore.QEvent.MouseMove,
                 pos,
@@ -260,6 +248,5 @@ class TestExternalFacePreselection(unittest.TestCase):
         sub_names = presel.SubElementNames
         self.assertTrue(
             any("Face" in s for s in sub_names),
-            f"Expected a Face preselection but got "
-            f"SubElementNames={sub_names}.",
+            f"Expected a Face preselection but got " f"SubElementNames={sub_names}.",
         )
