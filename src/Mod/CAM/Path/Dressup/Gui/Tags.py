@@ -218,8 +218,7 @@ class PathDressupTagTaskPanel:
 
     def whenTagSelectionChanged(self):
         index = self.form.lwTags.currentRow()
-        count = self.form.lwTags.count()
-        self.form.pbDelete.setEnabled(index != -1 and count > 2)
+        self.form.pbDelete.setEnabled(index != -1)
         self.form.pbEdit.setEnabled(index != -1)
         self.viewProvider.selectTag(index)
 
@@ -234,6 +233,17 @@ class PathDressupTagTaskPanel:
 
     def deleteSelectedTag(self):
         self.updateTagsViewWith(self.getTags(False))
+
+    def clearTagsList(self):
+        self.updateTagsViewWith([])
+
+    def switchTags(self):
+        if self.Disabled:
+            self.Disabled = []
+        else:
+            tags = self.getTags(True)
+            self.Disabled = list(range(len(tags)))
+        self.updateTagsView()
 
     def addNewTagAt(self, point, obj):
         if point and obj and self.obj.Proxy.pointIsOnPath(self.obj, point):
@@ -312,9 +322,11 @@ class PathDressupTagTaskPanel:
         self.form.lwTags.itemSelectionChanged.connect(self.whenTagSelectionChanged)
         self.form.lwTags.itemActivated.connect(self.editTag)
 
+        self.form.pbClear.clicked.connect(self.clearTagsList)
         self.form.pbDelete.clicked.connect(self.deleteSelectedTag)
         self.form.pbEdit.clicked.connect(self.editSelectedTag)
         self.form.pbAdd.clicked.connect(self.addNewTag)
+        self.form.pbSwitch.clicked.connect(self.switchTags)
 
         self.viewProvider.turnMarkerDisplayOn(True)
 
