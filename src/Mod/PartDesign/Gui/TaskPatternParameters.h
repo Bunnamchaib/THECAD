@@ -28,7 +28,6 @@
 #include "ViewProviderTransformed.h"
 
 
-class QTimer;
 class Ui_TaskPatternParameters;
 
 namespace PartGui
@@ -56,9 +55,9 @@ public:
 
 protected:
     void onSelectionChanged(const Gui::SelectionChanges& msg) override;
+    void applyStagedPreviewStateToObject() override;
 
 private Q_SLOTS:
-    void onUpdateViewTimer();
     // Slot to handle reference selection request from the widget
     void onParameterWidgetRequestReferenceSelection();
     void onParameterWidgetRequestReferenceSelection2();
@@ -73,7 +72,7 @@ private:
     void retranslateParameterUI(QWidget* widget) override;
 
     void updateUI();
-    void kickUpdateViewTimer() const;
+    void scheduleUpdateView();
 
     void bindProperties();
 
@@ -88,7 +87,6 @@ private:
     PartGui::PatternParametersWidget* activeDirectionWidget = nullptr;
 
     std::unique_ptr<Ui_TaskPatternParameters> ui;
-    QTimer* updateViewTimer = nullptr;
 };
 
 
