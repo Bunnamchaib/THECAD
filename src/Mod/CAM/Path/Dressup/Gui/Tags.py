@@ -218,7 +218,7 @@ class PathDressupTagTaskPanel:
 
     def whenTagSelectionChanged(self):
         index = self.form.lwTags.currentRow()
-        self.form.pbDelete.setEnabled(index != -1)
+        self.form.pbRemove.setEnabled(index != -1)
         self.form.pbEdit.setEnabled(index != -1)
         self.viewProvider.selectTag(index)
 
@@ -228,10 +228,10 @@ class PathDressupTagTaskPanel:
     def updateTagsViewWith(self, tags):
         self.tags = tags
         self.Positions = [FreeCAD.Vector(t[0], t[1], 0) for t in tags]
-        self.Disabled = [i for (i, t) in enumerate(self.tags) if not t[2]]
+        self.Disabled = [i for i, t in enumerate(tags) if not t[2]]
         self.updateTagsView()
 
-    def deleteSelectedTag(self):
+    def removeSelectedTag(self):
         self.updateTagsViewWith(self.getTags(False))
 
     def clearTagsList(self):
@@ -323,7 +323,7 @@ class PathDressupTagTaskPanel:
         self.form.lwTags.itemActivated.connect(self.editTag)
 
         self.form.pbClear.clicked.connect(self.clearTagsList)
-        self.form.pbDelete.clicked.connect(self.deleteSelectedTag)
+        self.form.pbRemove.clicked.connect(self.removeSelectedTag)
         self.form.pbEdit.clicked.connect(self.editSelectedTag)
         self.form.pbAdd.clicked.connect(self.addNewTag)
         self.form.pbSwitch.clicked.connect(self.switchTags)
