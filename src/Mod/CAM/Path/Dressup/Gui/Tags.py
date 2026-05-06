@@ -208,10 +208,6 @@ class PathDressupTagTaskPanel:
         self.updateTagsView()
         self.isDirty = True
 
-    def whenCountChanged(self):
-        count = self.form.sbCount.value()
-        self.form.pbGenerate.setEnabled(count)
-
     def selectTagWithId(self, index):
         Path.Log.track(index)
         self.form.lwTags.setCurrentRow(index)
@@ -299,13 +295,9 @@ class PathDressupTagTaskPanel:
         self.Disabled = self.obj.Disabled
 
         self.setFields()
-        self.whenCountChanged()
 
         if self.obj.Proxy.supportsTagGeneration(self.obj):
-            self.form.sbCount.valueChanged.connect(self.whenCountChanged)
             self.form.pbGenerate.clicked.connect(self.generateNewTags)
-        else:
-            self.form.cbTagGeneration.setEnabled(False)
 
         enableCopy = False
         for tags in sorted(
