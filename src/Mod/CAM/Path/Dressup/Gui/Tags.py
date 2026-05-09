@@ -231,12 +231,12 @@ class PathDressupTagTaskPanel:
         self.updateTagsViewWith(self.getTags(False))
 
     def clearTagsList(self):
-        self.updateTagsViewWith([])
+        self.updateTagsViewWith([])  # remove all tags
 
     def switchTags(self):
-        if self.Disabled:
+        if self.Disabled:  # enable all tags
             self.Disabled = []
-        else:
+        else:  # disable all tags
             tags = self.getTags(True)
             self.Disabled = list(range(len(tags)))
         self.updateTagsView()
