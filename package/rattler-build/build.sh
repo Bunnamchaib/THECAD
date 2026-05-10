@@ -1,3 +1,7 @@
+if [[ "$PREFIX" == "" ]] && [[ "$CONDA_PREFIX" != "" ]]; then
+    PREFIX=$CONDA_PREFIX
+fi
+
 if [[ ${HOST} =~ .*linux.*  ]]; then
     CMAKE_PRESET=conda-linux-release
 fi
