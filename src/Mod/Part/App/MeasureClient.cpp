@@ -89,11 +89,8 @@ float getFaceArea(TopoDS_Shape& face)
     return gprops.Mass();
 }
 
-<<<<<<< HEAD
-=======
 bool isDatum(const App::SubObjectT& subject)
 {
-    assert(subject.hasSubObject() && "Subject has no sub-object");
     App::DocumentObject* obj = subject.getSubObjectList().back();
     return obj->isDerivedFrom<Part::DatumPlane>() || obj->isDerivedFrom<Part::DatumLine>()
         || obj->isDerivedFrom<Part::DatumPoint>();
@@ -101,13 +98,11 @@ bool isDatum(const App::SubObjectT& subject)
 
 Base::Placement getPlacement(const App::SubObjectT& subject)
 {
-    assert(subject.hasSubObject() && "Subject has no sub-object");
     App::DocumentObject* obj = subject.getSubObjectList().back();
     return App::GeoFeature::getGlobalPlacement(obj, subject.getObject(), subject.getSubName());
 }
 }  // namespace
 
->>>>>>> 9c6d31cc0 (Fixed some datum issues in measurement.)
 TopoDS_Shape getLocatedShape(const App::SubObjectT& subject, Base::Matrix4D* mat = nullptr)
 {
     App::DocumentObject* obj = subject.getSubObjectList().back();
