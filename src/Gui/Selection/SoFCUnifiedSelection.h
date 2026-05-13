@@ -51,6 +51,8 @@ class SbVec2f;
 namespace Gui
 {
 
+struct SelectionPickContext;
+
 namespace SelectionPickPolicy
 {
 
@@ -76,6 +78,7 @@ GuiExport std::size_t choosePreferredPick(const std::vector<Candidate>& picked);
 class Document;
 class ViewProviderDocumentObject;
 class SoFCUnifiedSelectionTestAccess;
+class SelectionGate;
 
 /**  Unified Selection node
  *  This is the new selection node for the 3D Viewer which will
@@ -169,7 +172,8 @@ private:
         const SoPickedPointList& points,
         const SoPath* actionPath,
         bool singlePick,
-        bool copyPickedPoints = false
+        bool copyPickedPoints = false,
+        const SelectionPickContext* pickContext = nullptr
     ) const;
     std::vector<PickedInfo> getExpandedPickedList(SoHandleEventAction* action) const;
     std::vector<PickedInfo> getPickedList(SoHandleEventAction* action, bool singlePick) const;

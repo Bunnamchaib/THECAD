@@ -3547,6 +3547,16 @@ bool ViewProviderSketch::getElementPicked(const SoPickedPoint* pp, std::string& 
     return ViewProvider2DObject::getElementPicked(pp, subname);
 }
 
+bool ViewProviderSketch::getElementPicked(
+    const SoPickedPoint* pp,
+    std::string& subname,
+    const Gui::SelectionPickContext* pickContext
+) const
+{
+    (void)pickContext;
+    return getElementPicked(pp, subname);
+}
+
 bool ViewProviderSketch::getDetailPath(
     const char* subname,
     SoFullPath* pPath,
