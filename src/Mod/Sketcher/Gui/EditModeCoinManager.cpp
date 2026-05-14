@@ -24,12 +24,14 @@
 
 #include <memory>
 
+#include <Inventor/SbVec2f.h>
 #include <Inventor/SbVec3f.h>
 #include <Inventor/SoPickedPoint.h>
 #include <Inventor/details/SoDetail.h>
 #include <Inventor/details/SoLineDetail.h>
 #include <Inventor/details/SoPointDetail.h>
 #include <Inventor/nodes/SoCoordinate3.h>
+#include <Inventor/nodes/SoDepthBuffer.h>
 #include <Inventor/nodes/SoDrawStyle.h>
 #include <Inventor/nodes/SoFont.h>
 #include <Inventor/nodes/SoGroup.h>
@@ -117,6 +119,8 @@ void EditModeCoinManager::ParameterObserver::initParameters()
          [this](const std::string& param) { updateLineRenderingOrderParameters(param); }},
         {"MidRenderGeometryId",
          [this](const std::string& param) { updateLineRenderingOrderParameters(param); }},
+        {"AxisTransparency",
+         [this](const std::string& param) { updateAxisTransparencyParameter(param); }},
         {"HideUnits",
          [this](const std::string& param) { updateConstraintPresentationParameters(param); }},
         {"ShowDimensionalName",
@@ -267,6 +271,23 @@ void EditModeCoinManager::ParameterObserver::updateCurvedEdgeCountSegmentsParame
     }
 
     Client.drawingParameters.curvedEdgeCountSegments = stdcountsegments;
+}
+
+void EditModeCoinManager::ParameterObserver::updateAxisTransparencyParameter(
+    const std::string& parametername
+)
+{
+    (void)parametername;
+
+    ParameterGrp::handle hGrpp = App::GetApplication().GetParameterGroupByPath(
+        "User parameter:BaseApp/Preferences/Mod/Sketcher/General"
+    );
+
+    int transparencyInt = hGrpp->GetInt("AxisTransparency", 70);
+    transparencyInt = Base::clamp(transparencyInt, 0, 100);
+
+    Client.drawingParameters.hiddenAxisTransparency = static_cast<float>(transparencyInt) / 100.0f;
+    Client.updateInventorColors();
 }
 
 void EditModeCoinManager::ParameterObserver::updateLineRenderingOrderParameters(
@@ -909,46 +930,135 @@ void EditModeCoinManager::createEditModeInventorNodes()
     editModeScenegraphNodes.RootCrossDrawStyle->lineWidth = 2 * drawingParameters.pixelScalingFactor;
     crossRoot->addChild(editModeScenegraphNodes.RootCrossDrawStyle);
 
+    auto* visibleAxes = new SoSeparator;
+    visibleAxes->setName("RootCrossVisible");
+    crossRoot->addChild(visibleAxes);
+
+    // Push the visible axis to back to prevent z overlap
+    auto* axisDepthRange = new SoDepthBuffer;
+    axisDepthRange->range = SbVec2f(0.99f, 1.0f);
+    visibleAxes->addChild(axisDepthRange);
+
     editModeScenegraphNodes.RootCrossMaterials = new SoMaterial;
     editModeScenegraphNodes.RootCrossMaterials->setName("RootCrossMaterials");
     editModeScenegraphNodes.RootCrossMaterials->diffuseColor.set1Value(0, drawingParameters.CrossColorH);
     editModeScenegraphNodes.RootCrossMaterials->diffuseColor.set1Value(1, drawingParameters.CrossColorV);
-    crossRoot->addChild(editModeScenegraphNodes.RootCrossMaterials);
+    visibleAxes->addChild(editModeScenegraphNodes.RootCrossMaterials);
 
     editModeScenegraphNodes.RootCrossCoordinate = new SoCoordinate3;
     editModeScenegraphNodes.RootCrossCoordinate->setName("RootCrossCoordinate");
-    crossRoot->addChild(editModeScenegraphNodes.RootCrossCoordinate);
+    visibleAxes->addChild(editModeScenegraphNodes.RootCrossCoordinate);
 
     editModeScenegraphNodes.RootCrossSet = new SoLineSet;
     editModeScenegraphNodes.RootCrossSet->setName("RootCrossLineSet");
-    crossRoot->addChild(editModeScenegraphNodes.RootCrossSet);
+    visibleAxes->addChild(editModeScenegraphNodes.RootCrossSet);
 
     // stuff for the Origin Point
     SoGroup* originPointRoot = new Gui::SoSkipBoundingGroup;
     originPointRoot->setName("OriginPointRoot_SkipBBox");
     editModeScenegraphNodes.EditRoot->addChild(originPointRoot);
 
+    auto* visibleOrigin = new SoSeparator;
+    visibleOrigin->setName("OriginPointVisible");
+    originPointRoot->addChild(visibleOrigin);
+
+    // push the visible origin to back to prevent z overlap
+    auto* originDepthRange = new SoDepthBuffer;
+    originDepthRange->range = SbVec2f(0.99f, 1.0f);
+    visibleOrigin->addChild(originDepthRange);
+
     editModeScenegraphNodes.OriginPointMaterial = new SoMaterial;
     editModeScenegraphNodes.OriginPointMaterial->setName("OriginPointMaterial");
-    originPointRoot->addChild(editModeScenegraphNodes.OriginPointMaterial);
+    visibleOrigin->addChild(editModeScenegraphNodes.OriginPointMaterial);
 
     editModeScenegraphNodes.OriginPointDrawStyle = new SoDrawStyle;
     editModeScenegraphNodes.OriginPointDrawStyle->setName("OriginPointDrawStyle");
     editModeScenegraphNodes.OriginPointDrawStyle->pointSize = 8
         * drawingParameters.pixelScalingFactor;
-    originPointRoot->addChild(editModeScenegraphNodes.OriginPointDrawStyle);
+    visibleOrigin->addChild(editModeScenegraphNodes.OriginPointDrawStyle);
 
     editModeScenegraphNodes.OriginPointCoordinate = new SoCoordinate3;
     editModeScenegraphNodes.OriginPointCoordinate->setName("OriginPointCoordinate");
     // A default position, which will be updated later
     editModeScenegraphNodes.OriginPointCoordinate->point.set1Value(0, SbVec3f(0.0f, 0.0f, 0.0f));
-    originPointRoot->addChild(editModeScenegraphNodes.OriginPointCoordinate);
+    visibleOrigin->addChild(editModeScenegraphNodes.OriginPointCoordinate);
 
     editModeScenegraphNodes.OriginPointSet = new SoMarkerSet;
     editModeScenegraphNodes.OriginPointSet->setName("OriginPointSet");
     editModeScenegraphNodes.OriginPointSet->markerIndex
         = Gui::Inventor::MarkerBitmaps::getMarkerIndex("CIRCLE_FILLED", drawingParameters.markerSize);
-    originPointRoot->addChild(editModeScenegraphNodes.OriginPointSet);
+    visibleOrigin->addChild(editModeScenegraphNodes.OriginPointSet);
+
+    // hidden pass for axis and origin
+    auto* hiddenOverlayRoot = new SoSeparator;
+    hiddenOverlayRoot->setName("HiddenOverlayRoot");
+    editModeScenegraphNodes.EditRoot->addChild(hiddenOverlayRoot);
+
+    auto* overlayPick = new SoPickStyle;
+    overlayPick->style = SoPickStyle::UNPICKABLE;
+    hiddenOverlayRoot->addChild(overlayPick);
+
+    auto* overlayDepth = new SoDepthBuffer;
+    overlayDepth->function = SoDepthBuffer::GREATER;
+    overlayDepth->write.setValue(false);
+    overlayDepth->range = SbVec2f(0.99f, 1.0f);
+    hiddenOverlayRoot->addChild(overlayDepth);
+
+    // Hidden axis
+    hiddenOverlayRoot->addChild(editModeScenegraphNodes.RootCrossDrawStyle);
+    hiddenOverlayRoot->addChild(editModeScenegraphNodes.RootCrossCoordinate);
+
+    editModeScenegraphNodes.RootCrossMaterialsHiddenH = new SoMaterial;
+    editModeScenegraphNodes.RootCrossMaterialsHiddenH->setName("RootCrossMaterialsHiddenH");
+    editModeScenegraphNodes.RootCrossMaterialsHiddenH->diffuseColor.setValue(
+        drawingParameters.CrossColorH
+    );
+    editModeScenegraphNodes.RootCrossMaterialsHiddenH->transparency.setValue(
+        drawingParameters.hiddenAxisTransparency
+    );
+    hiddenOverlayRoot->addChild(editModeScenegraphNodes.RootCrossMaterialsHiddenH);
+
+    editModeScenegraphNodes.RootCrossSetHiddenH = new SoLineSet;
+    editModeScenegraphNodes.RootCrossSetHiddenH->setName("RootCrossLineSetHiddenH");
+    editModeScenegraphNodes.RootCrossSetHiddenH->startIndex = 0;
+    editModeScenegraphNodes.RootCrossSetHiddenH->numVertices.setValue(2);
+    hiddenOverlayRoot->addChild(editModeScenegraphNodes.RootCrossSetHiddenH);
+
+    editModeScenegraphNodes.RootCrossMaterialsHiddenV = new SoMaterial;
+    editModeScenegraphNodes.RootCrossMaterialsHiddenV->setName("RootCrossMaterialsHiddenV");
+    editModeScenegraphNodes.RootCrossMaterialsHiddenV->diffuseColor.setValue(
+        drawingParameters.CrossColorV
+    );
+    editModeScenegraphNodes.RootCrossMaterialsHiddenV->transparency.setValue(
+        drawingParameters.hiddenAxisTransparency
+    );
+    hiddenOverlayRoot->addChild(editModeScenegraphNodes.RootCrossMaterialsHiddenV);
+
+    editModeScenegraphNodes.RootCrossSetHiddenV = new SoLineSet;
+    editModeScenegraphNodes.RootCrossSetHiddenV->setName("RootCrossLineSetHiddenV");
+    editModeScenegraphNodes.RootCrossSetHiddenV->startIndex = 2;
+    editModeScenegraphNodes.RootCrossSetHiddenV->numVertices.setValue(2);
+    hiddenOverlayRoot->addChild(editModeScenegraphNodes.RootCrossSetHiddenV);
+
+    // Hidden origin
+    hiddenOverlayRoot->addChild(editModeScenegraphNodes.OriginPointDrawStyle);
+    hiddenOverlayRoot->addChild(editModeScenegraphNodes.OriginPointCoordinate);
+
+    editModeScenegraphNodes.OriginPointMaterialHidden = new SoMaterial;
+    editModeScenegraphNodes.OriginPointMaterialHidden->setName("OriginPointMaterialHidden");
+    editModeScenegraphNodes.OriginPointMaterialHidden->diffuseColor.setValue(
+        drawingParameters.FullyConstraintElementColor
+    );
+    editModeScenegraphNodes.OriginPointMaterialHidden->transparency.setValue(
+        drawingParameters.hiddenAxisTransparency
+    );
+    hiddenOverlayRoot->addChild(editModeScenegraphNodes.OriginPointMaterialHidden);
+
+    editModeScenegraphNodes.OriginPointSetHidden = new SoMarkerSet;
+    editModeScenegraphNodes.OriginPointSetHidden->setName("OriginPointSetHidden");
+    editModeScenegraphNodes.OriginPointSetHidden->markerIndex
+        = Gui::Inventor::MarkerBitmaps::getMarkerIndex("CIRCLE_FILLED", drawingParameters.markerSize);
+    hiddenOverlayRoot->addChild(editModeScenegraphNodes.OriginPointSetHidden);
 
     // stuff for the EditCurves +++++++++++++++++++++++++++++++++++++++
     SoSeparator* editCurvesRoot = new SoSeparator;
@@ -1222,6 +1332,23 @@ void EditModeCoinManager::updateInventorColors()
 {
     editModeScenegraphNodes.RootCrossMaterials->diffuseColor.set1Value(0, drawingParameters.CrossColorH);
     editModeScenegraphNodes.RootCrossMaterials->diffuseColor.set1Value(1, drawingParameters.CrossColorV);
+
+    editModeScenegraphNodes.RootCrossMaterialsHiddenH->diffuseColor.setValue(
+        drawingParameters.CrossColorH
+    );
+    editModeScenegraphNodes.RootCrossMaterialsHiddenH->transparency.setValue(
+        drawingParameters.hiddenAxisTransparency
+    );
+    editModeScenegraphNodes.RootCrossMaterialsHiddenV->diffuseColor.setValue(
+        drawingParameters.CrossColorV
+    );
+    editModeScenegraphNodes.RootCrossMaterialsHiddenV->transparency.setValue(
+        drawingParameters.hiddenAxisTransparency
+    );
+    editModeScenegraphNodes.OriginPointMaterialHidden->transparency.setValue(
+        drawingParameters.hiddenAxisTransparency
+    );
+
     editModeScenegraphNodes.textMaterial->diffuseColor = drawingParameters.CursorTextColor;
 }
 
