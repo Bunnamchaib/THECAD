@@ -373,6 +373,34 @@ class PostProcessor:
                 ),
             },
             {
+                "name": "pre_job",
+                "type": "text",
+                "label": translate("CAM", "Pre-Job"),
+                "default": "",
+                "help": translate("CAM", "G-code commands inserted before each Job."),
+            },
+            {
+                "name": "post_job",
+                "type": "text",
+                "label": translate("CAM", "Post-Job"),
+                "default": "",
+                "help": translate("CAM", "G-code commands inserted after each Job."),
+            },
+            {
+                "name": "pre_fixture_change",
+                "type": "text",
+                "label": translate("CAM", "Pre-Fixture"),
+                "default": "",
+                "help": translate("CAM", "G-code commands inserted before fixture change."),
+            },
+            {
+                "name": "post_fixture_change",
+                "type": "text",
+                "label": translate("CAM", "Post-Fixture"),
+                "default": "",
+                "help": translate("CAM", "G-code commands inserted after fixture change."),
+            },
+            {
                 "name": "pre_operation",
                 "type": "text",
                 "label": translate("CAM", "Pre-Operation"),
@@ -401,6 +429,13 @@ class PostProcessor:
                 "help": translate("CAM", "G-code commands inserted after tool changes."),
             },
             {
+                "name": "tool_return",
+                "type": "text",
+                "label": translate("CAM", "Tool Return after tool changes"),
+                "default": "",
+                "help": translate("CAM", "G-code commands inserted after tool changes."),
+            },
+            {
                 "name": "pre_rotary_move",
                 "type": "text",
                 "label": translate("CAM", "Pre-Rotary Move"),
@@ -424,6 +459,13 @@ class PostProcessor:
                     "Show interactive dialogs during post-processing. "
                     "Disable for automated operation or testing.",
                 ),
+            },
+            {
+                "name": "parameter_order",
+                "type": "text",  # one line
+                "label": translate("CAM", "Generated Parameter Order for GCode"),
+                "default": "XYZABCFSIJTQRP",  # FIXME: only list `supported`
+                "help": translate("CAM", "Generated Parameter Order for GCode for output"),
             },
         ]
 
@@ -596,10 +638,10 @@ class PostProcessor:
         output_options = self._machine.output
 
         # Main output options
-        if hasattr(output_options, "output_tool_length_offset"):
-            self.values["OUTPUT_TOOL_LENGTH_OFFSET"] = output_options.output_tool_length_offset
-        if hasattr(output_options, "remote_post"):
-            self.values["REMOTE_POST"] = output_options.remote_post
+        self.values["OUTPUT_TOOL_LENGTH_OFFSET"] = getattr(
+            output_options, "output_tool_length_offset", False
+        )
+        self.values["REMOTE_POST"] = getattr(output_options, "remote_post", "")
         self.values["OUTPUT_UNITS"] = output_options.units
 
         # Header options
@@ -691,16 +733,13 @@ class PostProcessor:
                     )
 
         Path.Log.debug(
-            f"Final precision values - AXIS_PRECISION: {self.values.get('AXIS_PRECISION')}, FEED_PRECISION: {self.values.get('FEED_PRECISION')}, SPINDLE_DECIMALS: {self.values.get('SPINDLE_DECIMALS')}"
+            f"Final precision values - AXIS_PRECISION: {self.values['AXIS_PRECISION']}, FEED_PRECISION: {self.values['FEED_PRECISION']}, SPINDLE_DECIMALS: {self.values['SPINDLE_DECIMALS']}"
         )
 
         # Duplicate options
-        if hasattr(output_options, "duplicates"):
-            duplicates = output_options.duplicates
-            if hasattr(duplicates, "commands"):
-                self.values["OUTPUT_DUPLICATE_COMMANDS"] = duplicates.commands
-            if hasattr(duplicates, "parameters"):
-                self.values["OUTPUT_DOUBLES"] = duplicates.parameters
+        duplicates = getattr(output_options, "duplicates", object())
+        self.values["OUTPUT_DUPLICATE_COMMANDS"] = getattr(duplicates, "commands", True)
+        self.values["OUTPUT_DOUBLES"] = getattr(duplicates, "parameters", False)
 
         # Processing options
         self.values["SPLIT_ARCS"] = self._machine.processing.split_arcs
@@ -711,9 +750,6 @@ class PostProcessor:
             self._machine.processing.xy_before_z_after_tool_change
         )
         self.values["FILTER_INEFFICIENT_MOVES"] = self._machine.processing.filter_inefficient_moves
-
-        # Properties
-        self.values["FILE_EXTENSION"] = self._machine.postprocessor_properties["file_extension"]
 
     def _apply_schema_defaults(self):
         """Populate postprocessor_properties with schema defaults for missing keys.
@@ -898,7 +934,7 @@ class PostProcessor:
                     gcodeheader.add_description(description)
 
             # Add author if enabled
-            author = self.values.get("JOB_AUTHOR", "")
+            author = self.values["JOB_AUTHOR"]
             if author:
                 gcodeheader.add_author(author)
 
@@ -1185,7 +1221,7 @@ class PostProcessor:
 
         Subclasses can override to customize bCNC command handling.
         """
-        output_bcnc = self.values.get("OUTPUT_BCNC", False)
+        output_bcnc = self.values["OUTPUT_BCNC"]
         Path.Log.debug(f"OUTPUT_BCNC value: {output_bcnc}")
         # Clear any existing bCNC postamble commands to avoid state leakage
         self._bcnc_postamble_commands = None
@@ -1254,7 +1290,7 @@ class PostProcessor:
 
         Simplified single-pass implementation.
         """
-        output_tool_length_offset = self.values.get("OUTPUT_TOOL_LENGTH_OFFSET", True)
+        output_tool_length_offset = self.values["OUTPUT_TOOL_LENGTH_OFFSET"]
         Path.Log.debug(f"OUTPUT_TOOL_LENGTH_OFFSET value: {output_tool_length_offset}")
 
         # Clear tracking dictionaries
@@ -1284,16 +1320,6 @@ class PostProcessor:
                     if len(commands_with_g43) != len(item.path.Commands):
                         item.path = Path.Path(commands_with_g43)
 
-    def _get_property_lines(self, key: str) -> list:
-        """Return non-empty lines from a postprocessor_properties entry."""
-        if self._machine and self._machine.postprocessor_properties.get(key):
-            return [
-                line
-                for line in self._machine.postprocessor_properties[key].split("\n")
-                if line.strip()
-            ]
-        return []
-
     def _collect_header_lines(self, gcodeheader) -> list:
         """Build header comment lines from the gcodeheader object.
 
@@ -1304,7 +1330,7 @@ class PostProcessor:
         header_lines = []
         if self.values["OUTPUT_HEADER"]:
             header_commands = gcodeheader.Path.Commands if hasattr(gcodeheader, "Path") else []
-            comment_symbol = self.values.get("COMMENT_SYMBOL", "(")
+            comment_symbol = self.values["COMMENT_SYMBOL"]
             for cmd in header_commands:
                 if cmd.Name.startswith("("):
                     comment_text = (
@@ -1320,7 +1346,7 @@ class PostProcessor:
 
     def _collect_preamble_lines(self) -> list:
         """Return preamble lines from machine configuration."""
-        return self._get_property_lines("preamble")
+        return self.values["PREAMBLE"].split("\n")
 
     def _collect_unit_command(self) -> list:
         """Return G20/G21 unit command based on output_units setting."""
@@ -1334,7 +1360,7 @@ class PostProcessor:
 
     def _collect_pre_job_lines(self) -> list:
         """Return pre-job lines from machine configuration."""
-        return self._get_property_lines("pre_job")
+        return self.values["PRE_JOB"].split("\n")
 
     def _build_section_prefix(
         self, header_lines, preamble_lines, unit_command, pre_job_lines
@@ -1373,13 +1399,13 @@ class PostProcessor:
                         f"{comment_symbol} Tool change suppressed:" f" M6 T{tool_num}"
                     )
                 return True
-            gcode_lines.extend(self._get_property_lines("pre_tool_change"))
+            gcode_lines.extend(self.values["PRE_TOOL_CHANGE"].split("\n"))
 
         elif item.item_type == "fixture":
-            gcode_lines.extend(self._get_property_lines("pre_fixture_change"))
+            gcode_lines.extend(self.values["PRE_FIXTURE_CHANGE"].split("\n"))
 
         elif item.item_type == "operation":
-            gcode_lines.extend(self._get_property_lines("pre_operation"))
+            gcode_lines.extend(self.values["PRE_OPERATION"].split("\n"))
 
         return False
 
@@ -1399,10 +1425,10 @@ class PostProcessor:
                 has_rotary = any(param in cmd.Parameters for param in ["A", "B", "C"])
 
                 if has_rotary and not in_rotary_group:
-                    gcode_lines.extend(self._get_property_lines("pre_rotary_move"))
+                    gcode_lines.extend(self.values["PRE_ROTARY_MOVE"].split("\n"))
                     in_rotary_group = True
                 elif not has_rotary and in_rotary_group:
-                    gcode_lines.extend(self._get_property_lines("post_rotary_move"))
+                    gcode_lines.extend(self.values["POST_ROTARY_MOVE"].split("\n"))
                     in_rotary_group = False
 
                 gcode = self.convert_command_to_gcode(cmd)
@@ -1422,7 +1448,7 @@ class PostProcessor:
                 Path.Log.error(f"Failed to deal with a command {cmd.Name}: {e}")
 
         if in_rotary_group:
-            gcode_lines.extend(self._get_property_lines("post_rotary_move"))
+            gcode_lines.extend(self.values["POST_ROTARY_MOVE"].split("\n"))
 
     def _emit_item_post_block(self, item, gcode_lines) -> None:
         """Emit post-block lines for a postable item based on its type.
@@ -1432,12 +1458,12 @@ class PostProcessor:
         behavior.
         """
         if item.item_type == "tool_controller":
-            gcode_lines.extend(self._get_property_lines("post_tool_change"))
-            gcode_lines.extend(self._get_property_lines("tool_return"))
+            gcode_lines.extend(self.values["POST_TOOL_CHANGE"].split("\n"))
+            gcode_lines.extend(self.values["TOOL_RETURN"].split("\n"))
         elif item.item_type == "fixture":
-            gcode_lines.extend(self._get_property_lines("post_fixture_change"))
+            gcode_lines.extend(self.values["POST_FIXTURE_CHANGE"].split("\n"))
         elif item.item_type == "operation":
-            gcode_lines.extend(self._get_property_lines("post_operation"))
+            gcode_lines.extend(self.values["POST_OPERATION"].split("\n"))
 
     def _optimize_gcode(self, header_lines, gcode_lines) -> str:
         """Apply G-code optimizations and produce a final string.
@@ -1462,9 +1488,9 @@ class PostProcessor:
         body_part = gcode_lines[num_header_lines:]
 
         if body_part:
-            if not self.values.get("OUTPUT_DUPLICATE_COMMANDS", True):
+            if not self.values["OUTPUT_DUPLICATE_COMMANDS"]:
                 body_part = deduplicate_repeated_commands(body_part)
-            if not self.values.get("OUTPUT_DOUBLES", True):
+            if not self.values["OUTPUT_DOUBLES"]:
                 body_part = suppress_redundant_axes_words(body_part)
 
         if body_part and self.values["FILTER_INEFFICIENT_MOVES"]:
@@ -1478,7 +1504,7 @@ class PostProcessor:
         final_lines = header_part + body_part
         gcode_with_newlines = "\n".join(final_lines)
 
-        line_ending = self.values.get("END_OF_LINE_CHARS", "\n")
+        line_ending = self.values["END_OF_LINE_CHARS"]
         if line_ending == "\n":
             return gcode_with_newlines
         else:
@@ -1487,12 +1513,12 @@ class PostProcessor:
     def _append_trailing_lines(self, gcode_string) -> str:
         """Append post_job and postamble lines to a gcode section."""
         trailing = []
-        trailing.extend(self._get_property_lines("post_job"))
-        trailing.extend(self._get_property_lines("postamble"))
+        trailing.extend(self.values["POST_JOB"].split("\n"))
+        trailing.extend(self.values["POSTAMBLE"].split("\n"))
 
         if trailing:
             trailing_str = "\n".join(trailing)
-            line_ending = self.values.get("END_OF_LINE_CHARS", "\n")
+            line_ending = self.values["END_OF_LINE_CHARS"]
             if line_ending == "\n":
                 gcode_string = gcode_string + "\n" + trailing_str
             else:
@@ -1521,7 +1547,7 @@ class PostProcessor:
                     bcnc_lines.append(gcode)
             if bcnc_lines:
                 last_name, last_gcode = job_sections[-1]
-                line_ending = self.values.get("END_OF_LINE_CHARS", "\n")
+                line_ending = self.values["END_OF_LINE_CHARS"]
                 bcnc_gcode = "\n".join(bcnc_lines)
                 if line_ending == "\n":
                     job_sections[-1] = (
@@ -1541,12 +1567,12 @@ class PostProcessor:
         if not all_job_sections:
             return
 
-        safety_lines = self._get_property_lines("safetyblock")
+        safety_lines = self.values["SAFETYBLOCK"].split("\n")
         if not safety_lines:
             return
 
         safety_gcode_newlines = "\n".join(safety_lines)
-        line_ending = self.values.get("END_OF_LINE_CHARS", "\n")
+        line_ending = self.values["END_OF_LINE_CHARS"]
 
         if line_ending == "\n":
             safety_gcode = safety_gcode_newlines + "\n"
@@ -1877,7 +1903,7 @@ class PostProcessor:
                 squawks = []
 
                 # Check plasma cutter specific settings
-                if self.values.get('pierce_delay', 0) < 300:
+                if self.values['PIERCE_DELAY') < 300:
                     squawks.append(self._create_squawk(
                         "WARNING",
                         "Pierce delay may be too short for material piercing"
@@ -2043,10 +2069,10 @@ class PostProcessor:
         annotations = command.Annotations
 
         # Check if comments should be output
-        if self.values.get("OUTPUT_BCNC", False) and annotations.get("bcnc"):
+        if self.values["OUTPUT_BCNC"] and annotations.get("bcnc"):
             # bCNC commands should be output even if OUTPUT_COMMENTS is false
             pass
-        elif not self.values.get("OUTPUT_COMMENTS", True):
+        elif not self.values["OUTPUT_COMMENTS"]:
             # Comments are disabled and this is not a bCNC command - suppress it
             return None
 
@@ -2054,7 +2080,7 @@ class PostProcessor:
         block_delete_string = "/" if annotations.get("blockdelete") else ""
 
         # Get comment symbol
-        comment_symbol = self.values.get("COMMENT_SYMBOL", "(")
+        comment_symbol = self.values["COMMENT_SYMBOL"]
 
         # Extract comment text from command name
         # Command names come in as "(comment text)" so strip the outer delimiters
@@ -2110,9 +2136,7 @@ class PostProcessor:
         command_line.append(command_name)
 
         # Format parameters with clean, stateless implementation
-        parameter_order = self.values.get(
-            "PARAMETER_ORDER", ["X", "Y", "Z", "F", "I", "J", "K", "R", "Q", "P"]
-        )
+        parameter_order = list(self.values["PARAMETER_ORDER"])
 
         def format_axis_param(value):
             """Format axis parameter with unit conversion and precision."""
@@ -2131,7 +2155,7 @@ class PostProcessor:
 
         def format_spindle_param(value):
             """Format spindle parameter with spindle decimals."""
-            decimals = self.values.get("SPINDLE_DECIMALS")
+            decimals = self.values["SPINDLE_DECIMALS"]
             if decimals is None:
                 decimals = 0
             return f"{value:.{decimals}f}"
@@ -2173,7 +2197,7 @@ class PostProcessor:
         for parameter in parameter_order:
             if parameter in params:
                 # Check if we should suppress duplicate parameters
-                if not self.values.get("OUTPUT_DOUBLES", False):  # Changed default value to False
+                if not self.values["OUTPUT_DOUBLES"]:
                     # Suppress parameters that haven't changed
                     current_value = params[parameter]
                     if (
