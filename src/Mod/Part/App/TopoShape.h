@@ -402,6 +402,8 @@ public:
         std::vector<Base::Vector3d>& Points,
         std::vector<Line>& lines
     ) const override;
+    /** Get vertices from segment */
+    bool getFirstVertexFromSubElement(const Data::Segment* element, Base::Vector3d& Point) const override;
     /** Get faces from segment */
     void getFacesFromSubElement(
         const Data::Segment* segment,
@@ -2839,7 +2841,7 @@ public:
         const char* op
     );
 
-    /* Toponaming migration, February 2014:
+    /* Toponaming migration, February 2024:
      * Note that the specialized versions of makeElementShape for operations that do not
      * inherit from BRepBuilderAPI_MakeShape  ( like BRepBuilderAPI_Sewing ) have been removed.
      * Rather than restore them, code that calls them should be changed to call
