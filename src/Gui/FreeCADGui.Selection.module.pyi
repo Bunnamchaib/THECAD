@@ -12,8 +12,17 @@ from collections.abc import Sequence
 from enum import IntEnum
 from typing import Protocol, overload
 
+from Base.Metadata import module
 from FreeCAD import DocumentObject
 from FreeCADGui import SelectionObject
+
+module(
+    Name="Selection",
+    Namespace="Gui",
+    Include="Selection/Selection.h",
+    CallbackOwner="SelectionSingleton",
+    CallbackPrefix="s",
+)
 
 _Point3 = tuple[float, float, float]
 
