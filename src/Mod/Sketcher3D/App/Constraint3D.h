@@ -43,7 +43,7 @@ namespace Base
 {
 class Writer;
 class XMLReader;
-}
+}  // namespace Base
 
 namespace Sketcher3D
 {
@@ -59,6 +59,9 @@ public:
         Distance3D = 0,
         Coincident3D,
         Parallel3D,
+        AlongX,
+        AlongY,
+        AlongZ,
         NumConstraintTypes
     };
 
@@ -88,11 +91,14 @@ public:
 
 
 private:
-    constexpr static std::array<const char*, Constraint3DType::NumConstraintTypes> type2str {
-        {"Distance3D",
-         "Coincident3D",
-         "Parallel3D",
-         }};
+    constexpr static std::array<const char*, Constraint3DType::NumConstraintTypes> type2str {{
+        "Distance3D",
+        "Coincident3D",
+        "Parallel3D",
+        "AlongX",
+        "AlongY",
+        "AlongZ",
+    }};
 
     std::vector<GeoElementId3D> elements;
 };
