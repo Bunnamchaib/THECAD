@@ -129,7 +129,6 @@ class PathDressupTagTaskPanel:
         width = FreeCAD.Units.Quantity(self.form.ifWidth.text()).Value
         height = FreeCAD.Units.Quantity(self.form.ifHeight.text()).Value
         angle = self.form.dsbAngle.value()
-        radius = FreeCAD.Units.Quantity(self.form.ifRadius.text()).Value
 
         tags = self.getTags(True)
         positions = []
@@ -147,9 +146,6 @@ class PathDressupTagTaskPanel:
             self.isDirty = True
         if angle != self.obj.Angle:
             self.obj.Angle = angle
-            self.isDirty = True
-        if radius != self.obj.Radius:
-            self.obj.Radius = radius
             self.isDirty = True
         if positions != self.obj.Positions:
             self.obj.Positions = positions
@@ -286,9 +282,6 @@ class PathDressupTagTaskPanel:
             FreeCAD.Units.Quantity(self.obj.Width, FreeCAD.Units.Length).UserString
         )
         self.form.dsbAngle.setValue(self.obj.Angle)
-        self.form.ifRadius.setText(
-            FreeCAD.Units.Quantity(self.obj.Radius, FreeCAD.Units.Length).UserString
-        )
 
     def setupUi(self):
         self.Positions = self.obj.Positions
