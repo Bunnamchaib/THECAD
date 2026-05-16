@@ -302,6 +302,8 @@ class PathDressupTagTaskPanel:
         if enableCopy:
             self.form.gbCopy.setEnabled(True)
             self.form.pbCopy.clicked.connect(self.copyNewTags)
+        else:
+            self.form.gbCopy.hide()
 
         self.form.lwTags.itemChanged.connect(self.whenTagsViewChanged)
         self.form.lwTags.itemSelectionChanged.connect(self.whenTagSelectionChanged)
