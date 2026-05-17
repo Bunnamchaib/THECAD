@@ -1671,7 +1671,8 @@ int TreeWidget::getIconSize()
     static int defaultSize;
     if (defaultSize == 0) {
         auto tree = instance();
-        if (tree) {            QStyleOptionViewItem opt;
+        if (tree) {
+            QStyleOptionViewItem opt;
             tree->initViewItemOption(&opt);
             defaultSize = opt.decorationSize.width();
         }
