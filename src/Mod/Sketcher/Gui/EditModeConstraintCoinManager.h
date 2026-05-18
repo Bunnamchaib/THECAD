@@ -24,7 +24,6 @@
 
 #pragma once
 
-#include <functional>
 #include <vector>
 
 #include <QColor>
@@ -136,7 +135,7 @@ public:
 
     std::set<int> detectPreselectionConstr(const SoPickedPoint* Point);
 
-    SoSeparator* getConstraintIdSeparator(int i);
+    SoSeparator* getConstraintIdSeparator(int i) const;
 
     void createEditModeInventorNodes();
 
