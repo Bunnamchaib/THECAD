@@ -54,7 +54,7 @@ class PathDressupTagTaskPanel:
         self.obj.Proxy.obj = obj
         self.viewProvider = viewProvider
         self.form = FreeCADGui.PySideUic.loadUi(":/panels/HoldingTagsEdit.ui")
-        self.getPoint = PathGetPoint.TaskPanel(self.form.removeEditAddGroup, True)
+        self.getPoint = PathGetPoint.TaskPanel(self.form.gbCopy, True)
         self.jvo = PathUtils.findParentJob(obj).ViewObject
         if jvoVisibility is None:
             FreeCAD.ActiveDocument.openTransaction("Edit HoldingTags Dress-up")
@@ -177,6 +177,13 @@ class PathDressupTagTaskPanel:
         self.form.lwTags.blockSignals(False)
         self.whenTagSelectionChanged()
         self.viewProvider.updatePositions(self.Positions, self.Disabled)
+        self.updateButtonEnable()
+
+    def updateButtonEnable(self):
+        if self.Disabled:
+            self.form.pbSwitch.setText("Enable All")
+        else:
+            self.form.pbSwitch.setText("Disable All")
 
     def generateNewTags(self):
         count = self.form.sbCount.value()
@@ -245,6 +252,9 @@ class PathDressupTagTaskPanel:
         else:
             Path.Log.notice("ignore new tag at %s (obj=%s, on-path=%d" % (point, obj, 0))
 
+        if not self.enableCopy:
+            self.form.gbCopy.hide()
+
     def addNewTag(self):
         self.tags = self.getTags(True)
         self.getPoint.getPoint(self.addNewTagAt)
@@ -259,6 +269,9 @@ class PathDressupTagTaskPanel:
                 else:
                     tags.append((x, y, enabled))
             self.updateTagsViewWith(tags)
+
+        if not self.enableCopy:
+            self.form.gbCopy.hide()
 
     def editTag(self, item):
         if item:
@@ -288,18 +301,19 @@ class PathDressupTagTaskPanel:
         self.Disabled = self.obj.Disabled
 
         self.setFields()
+        self.updateButtonEnable()
 
         if self.obj.Proxy.supportsTagGeneration(self.obj):
             self.form.pbGenerate.clicked.connect(self.generateNewTags)
 
-        enableCopy = False
+        self.enableCopy = False
         for tags in sorted(
             [o.Label for o in FreeCAD.ActiveDocument.Objects if "DressupTag" in o.Name]
         ):
             if tags != self.obj.Label:
-                enableCopy = True
+                self.enableCopy = True
                 self.form.cbSource.addItem(tags)
-        if enableCopy:
+        if self.enableCopy:
             self.form.gbCopy.setEnabled(True)
             self.form.pbCopy.clicked.connect(self.copyNewTags)
         else:
