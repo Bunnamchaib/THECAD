@@ -95,7 +95,7 @@
         <item row="1" column="1">
          <widget class="QSpinBox" name="sbCount">
           <property name="toolTip">
-           <string>Use Replace All button to create the specified number of tags</string>
+           <string>Use Replace All button to create the specified number of tags for each bottom path/wire</string>
           </property>
           <property name="minimum">
            <number>1</number>
@@ -133,7 +133,7 @@
        <item row="0" column="0">
         <widget class="QPushButton" name="pbGenerate">
          <property name="toolTip">
-          <string>Create the specified number of tags</string>
+          <string>Create the specified number of tags for each bottom path/wire</string>
          </property>
          <property name="text">
           <string>Replace All</string>
@@ -190,35 +190,22 @@
          </property>
         </widget>
        </item>
+       <item row="6" column="0">
+        <widget class="QPushButton" name="pbCopy">
+         <property name="toolTip">
+          <string>Replace all tags by tags from another DressupTag</string>
+         </property>
+         <property name="text">
+          <string>Copy</string>
+         </property>
+        </widget>
+       </item>
       </layout>
      </item>
     </layout>
    </item>
    <item row="3" column="0">
-    <widget class="QGroupBox" name="gbCopy">
-     <property name="enabled">
-      <bool>false</bool>
-     </property>
-     <layout class="QGridLayout" name="gridLayout_4">
-      <item row="0" column="0">
-       <widget class="QPushButton" name="pbCopy">
-        <property name="toolTip">
-         <string>Replace all tags by tags from another DressupTag operation</string>
-        </property>
-        <property name="text">
-         <string>Copy From</string>
-        </property>
-       </widget>
-      </item>
-      <item row="0" column="1">
-       <widget class="QComboBox" name="cbSource">
-        <property name="toolTip">
-         <string>Select DressupTag operation which will be used as the source of tags list</string>
-        </property>
-       </widget>
-      </item>
-     </layout>
-    </widget>
+    <widget class="QGroupBox" name="gbTmp"/>
    </item>
   </layout>
  </widget>
