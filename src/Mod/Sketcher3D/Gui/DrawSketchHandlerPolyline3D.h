@@ -26,6 +26,8 @@
 #ifndef SKETCHER3DGUI_DRAWSKETCHHANDLERPOLYLINE3D_H
 #define SKETCHER3DGUI_DRAWSKETCHHANDLERPOLYLINE3D_H
 
+#include <vector>
+
 #include "DrawSketchHandler3D.h"
 
 class SoCoordinate3;
@@ -58,6 +60,7 @@ private:
     Base::Vector3d lastPos {0.0, 0.0, 0.0};
 
     int prevSegGeoId {-1};
+    std::vector<AutoConstraint3D> sugConstr1;
 
     SoCoordinate3* rubberCoords {nullptr};
     SoSwitch* rubberSwitch {nullptr};
