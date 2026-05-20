@@ -35,6 +35,7 @@ from typing import Any, Dict
 
 import FreeCAD
 import Path
+
 Path.Log.debug(f"### RELOADED {__file__}")
 import Constants
 
@@ -84,8 +85,8 @@ class OpenSBPPost(PostProcessor):
         )
     )
     # NB: these are the generated strings, e.g. if an M02 generates to "M2", it counts
-    GCodeLineNumberRequired = set( "M2 M3 M4 M5".split(" ") )
-    GCodeLineNumberRequiredParameters = set( "Z".split(" ") ) # if modal, the parameter is first
+    GCodeLineNumberRequired = set("M2 M3 M4 M5".split(" "))
+    GCodeLineNumberRequiredParameters = set("Z".split(" "))  # if modal, the parameter is first
 
     # Suppressed/Tolerated
     # because G54 is a default Job value, but shopbot has no concept
@@ -99,13 +100,16 @@ class OpenSBPPost(PostProcessor):
         "G74 "
         "G93 G94 G95 "  # opensbp only does units/sec
         "G96 G97 "  # spindle control?
-        "M4 " # ccw speed. We could support this, requires spindle-control on the machine
-        .rstrip().split(" ")
+        "M4 ".rstrip().split(  # ccw speed. We could support this, requires spindle-control on the machine
+            " "
+        )
     )
 
     # Others require translation
     # FIXME: is M2/M30 program-end supposed to be in GCODE_SUPPORTED?
-    GCodeTranslate = set("G2 G02 G3 G03 G73 G80 G81 G83 G98 G99 M2 M02 M3 M03 M5 M05 M6 M06 M30".split(" "))
+    GCodeTranslate = set(
+        "G2 G02 G3 G03 G73 G80 G81 G83 G98 G99 M2 M02 M3 M03 M5 M05 M6 M06 M30".split(" ")
+    )
     GCodeKnown = GCodeTranslate | GCodeNative | GCodeSuppressed
     if GCodeKnown & GCodeUnsupported:
         raise Exception(
@@ -135,8 +139,8 @@ class OpenSBPPost(PostProcessor):
     @classmethod
     def get_common_property_schema(cls):
         """Override .values common properties with OpenSBP-specific defaults.
-            Which only apply if .values is not set by a machine-field, or dialog, etc.
-            To override a property, use _merge_machine_config()
+        Which only apply if .values is not set by a machine-field, or dialog, etc.
+        To override a property, use _merge_machine_config()
         """
         common_props = super().get_common_property_schema()
 
@@ -222,7 +226,6 @@ class OpenSBPPost(PostProcessor):
         self._current_jog_speed_xy = None
         self._current_jog_speed_z = None
 
-
     def init_values(self, values: Values) -> None:
         """Initialize values that are used throughout the postprocessor."""
         super().init_values(values)
@@ -241,30 +244,30 @@ class OpenSBPPost(PostProcessor):
 
         # Override .values
 
-        self.values['COMMENT_SYMBOL'] = "'"
+        self.values["COMMENT_SYMBOL"] = "'"
 
         # schema by [name]
-        schema = { x["name"]:x for x in self.get_common_property_schema() }
+        schema = {x["name"]: x for x in self.get_common_property_schema()}
 
         # These schema defaults are r/o: force them
-        for property in ( "supported_commands drill_cycles_to_translate"
+        for property in (
+            "supported_commands drill_cycles_to_translate"
             " translate_drill_cycles output_tool_length_offset".split(" ")
         ):
-            self.values[ property.upper() ] = schema[ property ]["default"]
-
+            self.values[property.upper()] = schema[property]["default"]
 
     def convert_command_to_gcode(self, command: Path.Command) -> str:
 
         # FIXME: should be in Processor class
-        if command.Name in self.values["SUPPRESSED_COMMANDS"].split(
-            "\n"
-        ):
+        if command.Name in self.values["SUPPRESSED_COMMANDS"].split("\n"):
             Path.Log.debug(f"opensbp suppressed {command}")
             return None
 
         # FIXME: should be in Processor class
         if command.Name not in self.GCodeSupported and not command.Name.startswith("("):
-            raise ValueError(f"opensbp does not support {command.toGCode()}. Supported: {sorted(self.GCodeSupported)}")
+            raise ValueError(
+                f"opensbp does not support {command.toGCode()}. Supported: {sorted(self.GCodeSupported)}"
+            )
 
         # FIXME: optional blockdelete emulation w/"if somevariable"
         if command.Annotations.get("blockdelete", False):
@@ -272,7 +275,7 @@ class OpenSBPPost(PostProcessor):
 
         return super().convert_command_to_gcode(command)
 
-    def _convert_move(self, command): 
+    def _convert_move(self, command):
         # FIXME: use Path.Command world _add_line_numbers when implemented
         gcode = super()._convert_move(command)
 
@@ -284,7 +287,7 @@ class OpenSBPPost(PostProcessor):
         result = []
         gcode_lines = gcode.split("\n")
         for line in gcode_lines:
-            command_name, *_ = line.split(" ",1)
+            command_name, *_ = line.split(" ", 1)
 
             if (
                 command_name in self.GCodeLineNumberRequired
@@ -296,11 +299,11 @@ class OpenSBPPost(PostProcessor):
                 start = self.values["LINE_NUMBER_START"]
                 increment = self.values["LINE_INCREMENT"]
                 result.append("' LN required")
-                result.extend( insert_line_numbers( gcode.split("\n"), start, increment ) )
+                result.extend(insert_line_numbers(gcode.split("\n"), start, increment))
             else:
-                result.append( line )
+                result.append(line)
 
-        return "\n".join( result )
+        return "\n".join(result)
 
     def _convert_arc_move(self, command):
         """
@@ -320,9 +323,15 @@ class OpenSBPPost(PostProcessor):
 
         params = command.Parameters
 
-        # We may be axis-modal 
-        machine_state_params = self._modal_state # FIXME self.machine_state.getState()
-        params.update( { p:machine_state_params[p] for p in "XYZF" if params.get(p, None) is None and machine_state_params[p] is not None} )
+        # We may be axis-modal
+        machine_state_params = self._modal_state  # FIXME self.machine_state.getState()
+        params.update(
+            {
+                p: machine_state_params[p]
+                for p in "XYZF"
+                if params.get(p, None) is None and machine_state_params[p] is not None
+            }
+        )
 
         # notably, not R format, and no repetitions (P)
         AllowedParameters = set("XYZIJFN")
@@ -332,21 +341,23 @@ class OpenSBPPost(PostProcessor):
             raise ValueError(
                 f"Only {''.join(AllowedParameters)} allowed for {command.Name}, saw {illegal} in {command}"
             )
-        if missing := [x for x in AllowedParameters-{'N'} if x not in params]:
+        if missing := [x for x in AllowedParameters - {"N"} if x not in params]:
             raise ValueError(
                 f"Requires XYZIFJ for a {command.Name}, missing {missing} in {command} (and in machine-state {machine_state_params})"
             )
 
         RequiredState = "XYZ"
-        if modal_missing := [p for p in RequiredState if machine_state_params[p] is None ]:
-            raise ValueError(f"Arcs require a previous {''.join(modal_missing)} (from some movement) for {command}")
-
+        if modal_missing := [p for p in RequiredState if machine_state_params[p] is None]:
+            raise ValueError(
+                f"Arcs require a previous {''.join(modal_missing)} (from some movement) for {command}"
+            )
 
         # GCODE if no dZ
 
-        if params["Z"] == machine_state_params["Z"]: # nb: works ok if Z is omitted, and state.Z is None (never seen)
+        if (
+            params["Z"] == machine_state_params["Z"]
+        ):  # nb: works ok if Z is omitted, and state.Z is None (never seen)
             return super()._convert_arc_move(command)
-
 
         # HELIX, requires opensbp CG, command
 
@@ -389,7 +400,7 @@ class OpenSBPPost(PostProcessor):
             result = (arc_xy, math.hypot(arc_xy, dz))
             return result
 
-        def calculate_arc_speed( command_name, command_params, last_position ):
+        def calculate_arc_speed(command_name, command_params, last_position):
             """Have to project F onto XY plane, and Z axis
             last_position is some dict with X,Y,Z,F
             command_params is some dict with XYZIJF
@@ -403,15 +414,15 @@ class OpenSBPPost(PostProcessor):
             # would require machine_state that holds VS(XY,Z), and only tracks runs of VS
             #   ( any other command invalidates VS(XY,Z) )
             # FIXME: ABC speeds not handled
-            
-            # we use vectors [x,y,z] so we can `map` (instead of a dict)
-            start_position = [ last_position[a] for a in "XYZ" ]
-            center_offset = [ command_params[a] for a in "IJ" ]
-            center_offset.append(0) # Z offset, as if K=0
-            center = list(map(operator.add, start_position, center_offset))
-            end_position = [ command_params[a] for a in "XYZ" ]
 
-            # 
+            # we use vectors [x,y,z] so we can `map` (instead of a dict)
+            start_position = [last_position[a] for a in "XYZ"]
+            center_offset = [command_params[a] for a in "IJ"]
+            center_offset.append(0)  # Z offset, as if K=0
+            center = list(map(operator.add, start_position, center_offset))
+            end_position = [command_params[a] for a in "XYZ"]
+
+            #
             z_distance = abs(start_position[2] - end_position[2])
             xy_distance, total_distance = arc_length_3d(
                 center,
@@ -427,17 +438,17 @@ class OpenSBPPost(PostProcessor):
             distances_for_speed = [xy_distance, z_distance]
 
             # now we just need proportion of F in xy, and proportion of F in Z
-            vs_speeds = [ command_params['F']/d for d in distances_for_speed ]
+            vs_speeds = [command_params["F"] / d for d in distances_for_speed]
 
             # opensbp native commands are units/sec, and Path.Command is too
             # but opensbp gcode is units/min (as is self._machine.feedrate_per_second)
             # format_parameter is going to *60 so we have to /60
             return f"VS,{self.format_parameter('F', vs_speeds[0]/60)},{self.format_parameter('F', vs_speeds[1]/60)}"
 
-        last_position = self._modal_state # FIXME: self.machine_state.getState()
-        speed_command = calculate_arc_speed( command.Name, params, last_position = last_position)
+        last_position = self._modal_state  # FIXME: self.machine_state.getState()
+        speed_command = calculate_arc_speed(command.Name, params, last_position=last_position)
         if speed_command:
-            output.append( speed_command )
+            output.append(speed_command)
 
         # Helical arc - need to calculate plunge
         # Get current Z from modal state (default to 0 if not set)
@@ -466,13 +477,15 @@ class OpenSBPPost(PostProcessor):
         # If the toolchange was generated by a ToolController, we have the name
         # but, if it was elsewhere, we may not
         # FIXME: can we look up the Tool name?
-        tool_name = command.Annotations.get("tool_name", str(tool_num)) # FIXME: we want the Tool name, not tc name
+        tool_name = command.Annotations.get(
+            "tool_name", str(tool_num)
+        )  # FIXME: we want the Tool name, not tc name
         # FIXME: sanitize tool_name for string
 
         if has_atc:
             # Automatic tool changer
             output.append(f"&ToolName={tool_name}")
-            output.append(f"&Tool={tool_num}") # FIXME: we want the Tool name, not tc name
+            output.append(f"&Tool={tool_num}")  # FIXME: we want the Tool name, not tc name
         else:
             # Manual tool change - pause and prompt
             output.append(f"'Manual tool change to T{tool_num}: {tool_name}")
@@ -505,7 +518,9 @@ class OpenSBPPost(PostProcessor):
 
         if has_auto_spindle:
             # Automatic spindle control
-            formatted = self.format_parameter('S', rpm) #.rstrip('0').rstrip('.') # FIXME: example trailing zero
+            formatted = self.format_parameter(
+                "S", rpm
+            )  # .rstrip('0').rstrip('.') # FIXME: example trailing zero
             output.append(f"TR,{formatted}")
 
             # FIXME: the default behavior is no delay unless spindle_wait is specified, default delay?
@@ -530,15 +545,17 @@ class OpenSBPPost(PostProcessor):
         # so, you can't know the state for modal and axis-modal
         # FIXME: this override goes away when Processor's does
 
-        disable = "OUTPUT_DUPLICATE_COMMANDS FILTER_INEFFICIENT_MOVES OUTPUT_LINE_NUMBERS".split(" ")
-        was = { k:self.values[k] for k in disable }
+        disable = "OUTPUT_DUPLICATE_COMMANDS FILTER_INEFFICIENT_MOVES OUTPUT_LINE_NUMBERS".split(
+            " "
+        )
+        was = {k: self.values[k] for k in disable}
 
         for k in disable:
             self.values[k] = False
         self.values["OUTPUT_DUPLICATE_COMMANDS"] = True
 
         try:
-            return super()._optimize_gcode( header_lines, gcode_lines )
+            return super()._optimize_gcode(header_lines, gcode_lines)
         finally:
             for k in disable:
                 self.values[k] = was[k]

@@ -627,7 +627,7 @@ class TestExport2Integration(unittest.TestCase):
         return PathModifier(self, commands)
 
     @staticmethod
-    def _get_full_machine_config(): # FIXME: find other example that creates this correctly
+    def _get_full_machine_config():  # FIXME: find other example that creates this correctly
         """Helper to get the complete machine config used in multiple tests."""
         return {
             "freecad_version": "1.2.0",
@@ -720,7 +720,9 @@ class TestExport2Integration(unittest.TestCase):
                 "file_name": "",
                 "properties": {
                     "supports_tool_radius_compensation": False,
-                    "supported_commands": Constants.GCODE_SUPPORTED + Constants.GCODE_FIXTURES + Constants.MCODE_SUPPORTED,
+                    "supported_commands": Constants.GCODE_SUPPORTED
+                    + Constants.GCODE_FIXTURES
+                    + Constants.MCODE_SUPPORTED,
                     "drill_cycles_to_translate": "",
                     "preamble": "(preamble)",
                     "postamble": "(postamble)",
@@ -1433,7 +1435,11 @@ class TestExport2Integration(unittest.TestCase):
         ):
             results = self._run_export2(machine)
             gcode = self._get_first_section_gcode(results)
-            self.assertIn("S1235", gcode, f"Should have 0 decimal places for spindle speed\n---\n{results}\n---")
+            self.assertIn(
+                "S1235",
+                gcode,
+                f"Should have 0 decimal places for spindle speed\n---\n{results}\n---",
+            )
 
     def test124_comment_symbol_formatting(self):
         """

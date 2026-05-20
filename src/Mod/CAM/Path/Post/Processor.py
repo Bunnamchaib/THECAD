@@ -468,7 +468,7 @@ class PostProcessor:
                     "CAM",
                     "Unit-command in output",
                 ),
-            }
+            },
         ]
 
     @classmethod
@@ -515,7 +515,7 @@ class PostProcessor:
     def __init__(self, job, tooltip, tooltipargs, units, *args, **kwargs):
         self._tooltip = tooltip
         self._tooltipargs = tooltipargs
-        self._units = units # not used by MBPP
+        self._units = units  # not used by MBPP
         self._args = args
         self._kwargs = kwargs
 
@@ -812,9 +812,9 @@ class PostProcessor:
             dict: The final postprocessor property bundle.
         """
         schema = self.get_full_property_schema()
-        schema_keys = set( [x["name"] for x in schema] )
+        schema_keys = set([x["name"] for x in schema])
         # HACK: not really schema-keys, but no-where else to deal with
-        schema_keys |= set( "comment selected_fixtures job_author".split(" ") )
+        schema_keys |= set("comment selected_fixtures job_author".split(" "))
 
         # Stage 1 — machine postprocessor_properties
         bundle = {}
@@ -1146,7 +1146,7 @@ class PostProcessor:
     @contextmanager
     def use_machine_state(self):
         """Initialize machine_state for a looping over postables.
-            resets to None on finish
+        resets to None on finish
         """
         self.machine_state = MachineState(None)
         try:
@@ -1439,9 +1439,7 @@ class PostProcessor:
                 if comment_symbol == "(":
                     gcode_lines.append(f"(Tool change suppressed: M6 T{tool_num})")
                 else:
-                    gcode_lines.append(
-                        f"{comment_symbol} Tool change suppressed: M6 T{tool_num}"
-                    )
+                    gcode_lines.append(f"{comment_symbol} Tool change suppressed: M6 T{tool_num}")
                 return True
             gcode_lines.extend(self._get_property_lines("pre_tool_change"))
 
@@ -2020,7 +2018,10 @@ class PostProcessor:
         """
 
         # Validate command is supported
-        supported = self.values.get("SUPPORTED_COMMANDS", Constants.GCODE_SUPPORTED + Constants.GCODE_FIXTURES + Constants.MCODE_SUPPORTED)
+        supported = self.values.get(
+            "SUPPORTED_COMMANDS",
+            Constants.GCODE_SUPPORTED + Constants.GCODE_FIXTURES + Constants.MCODE_SUPPORTED,
+        )
         if (
             command.Name not in supported
             and not command.Name.startswith("(")
@@ -2072,11 +2073,7 @@ class PostProcessor:
             return self._convert_coolant_command(command)
 
         # Program control
-        if (
-            command_name
-            in Constants.MCODE_STOP
-            + Constants.MCODE_OPTIONAL_STOP
-        ):
+        if command_name in Constants.MCODE_STOP + Constants.MCODE_OPTIONAL_STOP:
             return self._convert_program_control(command)
 
         # Fixtures
@@ -2145,7 +2142,7 @@ class PostProcessor:
         if comment_symbol == "(":
             return f"{block_delete_string}({comment_text})"
         else:
-            return f"{block_delete_string}{comment_symbol} {comment_text}" # FIXME: no extra space
+            return f"{block_delete_string}{comment_symbol} {comment_text}"  # FIXME: no extra space
 
     def format_parameter(self, param_name, value):
 
@@ -2234,7 +2231,7 @@ class PostProcessor:
         annotations = command.Annotations
 
         # Check for blockdelete annotation
-        block_delete_string = "/" if annotations.get("blockdelete") else "" # FIXME: never set
+        block_delete_string = "/" if annotations.get("blockdelete") else ""  # FIXME: never set
 
         # Build command line
         command_line = []
@@ -2242,7 +2239,8 @@ class PostProcessor:
 
         # Format parameters with clean, stateless implementation
         parameter_order = self.values.get(
-            "PARAMETER_ORDER", ["X", "Y", "Z", "A", "B", "C", "F", "I", "J", "K", "R", "Q", "P", "S", "T"]
+            "PARAMETER_ORDER",
+            ["X", "Y", "Z", "A", "B", "C", "F", "I", "J", "K", "R", "Q", "P", "S", "T"],
         )
 
         for parameter in parameter_order:
@@ -2257,7 +2255,7 @@ class PostProcessor:
                     ):
                         continue  # Skip this parameter
 
-                formatted_value = self.format_parameter( parameter, params[parameter] )
+                formatted_value = self.format_parameter(parameter, params[parameter])
                 command_line.append(f"{parameter}{formatted_value}")
 
                 self._modal_state[parameter] = params[parameter]

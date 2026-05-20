@@ -36,16 +36,18 @@ import CAMTests.PathTestUtils as PathTestUtils
 import CAMTests.PostTestMocks as PostTestMocks
 from Path.Post.Processor import PostProcessorFactory
 
+
 # FIXME: use import when implemented
-#from Path.Post.Processor import PPMachineState
-def PPMachineState(init : dict):
+# from Path.Post.Processor import PPMachineState
+def PPMachineState(init: dict):
     # FIXME: while still _modal_state
     return init
+
+
 PPMachineState.Tracked = list("XYZABCUVWFS")
 
 from Machine.models.machine import Machine, Toolhead, ToolheadType, OutputUnits
 from Path.Base.MachineState import MachineState
-
 
 Path.Log.setLevel(Path.Log.Level.DEBUG, Path.Log.thisModule())
 Path.Log.trackModule(Path.Log.thisModule())
@@ -59,6 +61,7 @@ class TestOpenSBPPost(PathTestUtils.PathTestBase):
     OpenSBP uses native ShopBot commands instead of standard G-code.
     These tests verify command conversion for the major command categories.
     """
+
     _first_time = True
 
     @classmethod
@@ -66,7 +69,7 @@ class TestOpenSBPPost(PathTestUtils.PathTestBase):
         cls.job, cls.profile_op, cls.tool_controller = (
             PostTestMocks.create_default_job_with_operation()
         )
-        cls.job.Machine = 'opensbp'
+        cls.job.Machine = "opensbp"
         cls.post = PostProcessorFactory.get_post_processor(cls.job, "opensbp")
 
     @classmethod
@@ -76,7 +79,7 @@ class TestOpenSBPPost(PathTestUtils.PathTestBase):
     def setUp(self):
         self.maxDiff = None
 
-        # Predictable output 
+        # Predictable output
         self.post._machine = Machine.create_3axis_config()
         self.post._machine.output.duplicates.parameters = True
         self.post._machine.output.duplicates.commands = True
@@ -89,7 +92,7 @@ class TestOpenSBPPost(PathTestUtils.PathTestBase):
             self.__class__._first_time = False
             print(f"## _mach setup: { self.post._machine.__class__.__name__}")
             try:
-                adump = json.dumps(self.post._machine.to_dict(), sort_keys=True, indent=2),
+                adump = (json.dumps(self.post._machine.to_dict(), sort_keys=True, indent=2),)
             except TypeError:
                 adump = str(self.post._machine.to_dict())
             print(
@@ -99,12 +102,14 @@ class TestOpenSBPPost(PathTestUtils.PathTestBase):
                 "\n---",
             )
             try:
-                adump = json.dumps(self.post._machine.postprocessor_properties, sort_keys=True, indent=2),
+                adump = (
+                    json.dumps(
+                        self.post._machine.postprocessor_properties, sort_keys=True, indent=2
+                    ),
+                )
             except TypeError:
                 adump = str(self.post._machine.postprocessor_properties)
-            print(
-                f"--.postprocessor_properties\n{adump}"
-            )
+            print(f"--.postprocessor_properties\n{adump}")
 
         self.post._machine.name = "Test ShopBot Machine"
         toolhead = Toolhead(
@@ -121,7 +126,7 @@ class TestOpenSBPPost(PathTestUtils.PathTestBase):
         self.post._current_jog_speed_xy = None
         self.post._current_jog_speed_z = None
 
-        if 'machine_state' in dir(self.post):
+        if "machine_state" in dir(self.post):
             self.post.machine_state == None
 
     def tearDown(self):
@@ -132,19 +137,35 @@ class TestOpenSBPPost(PathTestUtils.PathTestBase):
 
         # at least some lines w/gcode
         lines_with_gcode = [l for l in lines if l.startswith(gcode)]
-        self.assertTrue( len(lines_with_gcode) >= 1, f"At least one line with {gcode} out of\n---\n{eol.join(lines)}\n---")
+        self.assertTrue(
+            len(lines_with_gcode) >= 1,
+            f"At least one line with {gcode} out of\n---\n{eol.join(lines)}\n---",
+        )
 
     def no_unnumbered(self, gcode, lines):
         """Test if it has at least one, and all one of the `gcode` lines are numbered"""
-        pattern = r"^(N\d+ +)?"+gcode+r"( |$)" # N001 G01 ....
+        pattern = r"^(N\d+ +)?" + gcode + r"( |$)"  # N001 G01 ....
 
         # at least some lines w/gcode
-        lines_with_gcode = [l for l in lines if re.match(pattern, l.strip())] # numbered/un-numbered
-        self.assertTrue( len(lines_with_gcode) >= 1, f"At least one line with {gcode} out of\n---\n{eol.join(lines)}\n---")
+        lines_with_gcode = [
+            l for l in lines if re.match(pattern, l.strip())
+        ]  # numbered/un-numbered
+        self.assertTrue(
+            len(lines_with_gcode) >= 1,
+            f"At least one line with {gcode} out of\n---\n{eol.join(lines)}\n---",
+        )
 
         # No unnumbered
-        unnumbered = [l for l in lines_with_gcode if (m:=re.match(pattern, l.strip())) and m.group(1) is None]
-        self.assertEqual(unnumbered, [], f"Unexpected bare G-code lines: {unnumbered} in\n---\n{eol.join(lines)}\n---")
+        unnumbered = [
+            l
+            for l in lines_with_gcode
+            if (m := re.match(pattern, l.strip())) and m.group(1) is None
+        ]
+        self.assertEqual(
+            unnumbered,
+            [],
+            f"Unexpected bare G-code lines: {unnumbered} in\n---\n{eol.join(lines)}\n---",
+        )
 
     # -------------------------------------------------------------------------
     # File extension and defaults
@@ -312,11 +333,11 @@ class TestOpenSBPPost(PathTestUtils.PathTestBase):
 
         # arc's need a previous Z, so psuedo track Z
         # FIXME: replace _modal_state when .machine_state implemented
-        self.post._modal_state = PPMachineState( {k:None for k in MachineState.Tracked} )
-        self.post._modal_state.update({"X":0, "Y":0, "Z": 0})
-        #self.post.machine_state.addCommand( Path.Command("G0", {"X":0, "Y":0, "Z": 0}) )
+        self.post._modal_state = PPMachineState({k: None for k in MachineState.Tracked})
+        self.post._modal_state.update({"X": 0, "Y": 0, "Z": 0})
+        # self.post.machine_state.addCommand( Path.Command("G0", {"X":0, "Y":0, "Z": 0}) )
 
-        command = Path.Command("G2", {"F":50, "X": 10.0, "Y": 0.0, "I": 5.0, "J": 0.0, "Z": -5.0})
+        command = Path.Command("G2", {"F": 50, "X": 10.0, "Y": 0.0, "I": 5.0, "J": 0.0, "Z": -5.0})
 
         result = self.post._convert_arc_move(command)
 
@@ -328,11 +349,11 @@ class TestOpenSBPPost(PathTestUtils.PathTestBase):
         """Helix output must not contain G2 or G3."""
 
         # arc's need a previous Z, so psuedo track Z
-        self.post._modal_state = PPMachineState( {k:None for k in PPMachineState.Tracked} )
-        self.post._modal_state.update({"X":0, "Y":0, "Z": 0})
-        #self.post.machine_state.addCommand( Path.Command("G0", {"X":0, "Y":0, "Z": 0}) )
+        self.post._modal_state = PPMachineState({k: None for k in PPMachineState.Tracked})
+        self.post._modal_state.update({"X": 0, "Y": 0, "Z": 0})
+        # self.post.machine_state.addCommand( Path.Command("G0", {"X":0, "Y":0, "Z": 0}) )
 
-        command = Path.Command("G2", {"F":50, "X": 10.0, "Y": 0.0, "I": 5.0, "J": 0.0, "Z": -1.0})
+        command = Path.Command("G2", {"F": 50, "X": 10.0, "Y": 0.0, "I": 5.0, "J": 0.0, "Z": -1.0})
 
         result = self.post._convert_arc_move(command)
         self.assertNotIn("G2", result)
@@ -344,76 +365,76 @@ class TestOpenSBPPost(PathTestUtils.PathTestBase):
         # Remember that Helix's need a previous state Z to plunge from, and XY for speed calc
 
         # Explicit is ok
-        state = {k:None for k in PPMachineState.Tracked}
-        state.update( {"X":1,"Y":2,"Z":0} )
-        self.post.machine_state = PPMachineState( state )
+        state = {k: None for k in PPMachineState.Tracked}
+        state.update({"X": 1, "Y": 2, "Z": 0})
+        self.post.machine_state = PPMachineState(state)
         command = Path.Command("G2 X10 Y9 I5 J4 Z-1 F50")
         # no exception
         result = self.post._convert_arc_move(command)
 
         # Modal XYF is ok
-        state = {k:None for k in PPMachineState.Tracked}
-        state.update( {"Z":0, "X":10, "Y":9, "F":50} )
-        self.post._modal_state = PPMachineState( state )
+        state = {k: None for k in PPMachineState.Tracked}
+        state.update({"Z": 0, "X": 10, "Y": 9, "F": 50})
+        self.post._modal_state = PPMachineState(state)
         command = Path.Command("G2 I5 J4 Z-1")
         # no exception
         result = self.post._convert_arc_move(command)
 
         # No previous XYZ: exception
         for required in "XYZ":
-            state = {k:None for k in PPMachineState.Tracked}
-            state.update( { k:i/10 for i,k in enumerate("XYZ") if k!=required } )
-            self.post._modal_state = PPMachineState( state )
+            state = {k: None for k in PPMachineState.Tracked}
+            state.update({k: i / 10 for i, k in enumerate("XYZ") if k != required})
+            self.post._modal_state = PPMachineState(state)
             command = Path.Command("G2 X10 Y9 I5 J4 Z-1 F50")
             self.assertRaisesRegex(
                 ValueError,
-                r'Arcs require a previous '+required,
-                self.post._convert_arc_move, command,
-        )
+                r"Arcs require a previous " + required,
+                self.post._convert_arc_move,
+                command,
+            )
 
         # Each required XYIJF (explicit)
         for missing in "XYIJF":
-            state = {k:None for k in PPMachineState.Tracked}
-            state.update( {"Z":0} )
-            self.post._modal_state = PPMachineState( state )
+            state = {k: None for k in PPMachineState.Tracked}
+            state.update({"Z": 0})
+            self.post._modal_state = PPMachineState(state)
             command = Path.Command("G2 X10 Y9 I5 J4 Z-1 F50")
             # rebuild w/o missing
             command = Path.Command(
-                command.Name,
-                { p:v for p,v in command.Parameters.items() if p != missing }
+                command.Name, {p: v for p, v in command.Parameters.items() if p != missing}
             )
             self.assertRaisesRegex(
                 ValueError,
-                r"missing \['"+missing+"'\]",
-                self.post._convert_arc_move, command,
-                #"failed to detect required Z in state"
+                r"missing \['" + missing + "'\]",
+                self.post._convert_arc_move,
+                command,
+                # "failed to detect required Z in state"
             )
-
 
     def test_helix_bad_z(self):
         """Helix in negative direction is ok"""
 
         # Explicit is ok
-        state = {k:None for k in PPMachineState.Tracked}
-        state.update( {"X":0,"Y":0,"Z":0} )
-        self.post._modal_state = PPMachineState( state )
+        state = {k: None for k in PPMachineState.Tracked}
+        state.update({"X": 0, "Y": 0, "Z": 0})
+        self.post._modal_state = PPMachineState(state)
         command = Path.Command("G2 X10 Y9 I5 J4 Z1 F50")
-        result = self.post._convert_arc_move( command )
+        result = self.post._convert_arc_move(command)
 
     def test_helix_units(self):
         """Helix has to use units"""
 
         # arc's need a previous Z, so psuedo track Z
-        state = {k:None for k in PPMachineState.Tracked}
+        state = {k: None for k in PPMachineState.Tracked}
 
         # convenient numbers: 1,10
         # a quarter arc, of arc-length 1
         # with a z of -1
-        f=10 # mm/sec
+        f = 10  # mm/sec
         # We want a circumference of 4, to get a 1/4 circumference == 1
         # 4 = 2piR, 1/R = pi/2, R = 2/pi
-        radius = 2/math.pi
-        center = {"X":1,"Y":2}
+        radius = 2 / math.pi
+        center = {"X": 1, "Y": 2}
         start = Path.Command(f"G0 X{center['X']-radius} Y{center['Y']-0} Z10 F999")
         helix = Path.Command(f"G2 X{center['X']} Y{center['Y']+radius} I{radius} J0 Z9 F{f}")
         # now we specified an xy travel distance of 1 above
@@ -422,69 +443,73 @@ class TestOpenSBPPost(PathTestUtils.PathTestBase):
 
         def expected_distance(mm=True):
             change = 1 if mm else 25.4
-            plunge = start.Parameters['Z'] - helix.Parameters['Z'] # plunge down is positive for opensbp
+            plunge = (
+                start.Parameters["Z"] - helix.Parameters["Z"]
+            )  # plunge down is positive for opensbp
             return f"CG,,{center['X']/change:.3f},{(center['Y']+radius)/change:.3f},{radius/change:.3f},0.000,T,1,{plunge/change:.3f}"
-
 
         # mm
 
-        self.post._modal_state = PPMachineState( state )
+        self.post._modal_state = PPMachineState(state)
         self.post._machine.output.units == OutputUnits.METRIC
-        self.post._modal_state.update( start.Parameters )
+        self.post._modal_state.update(start.Parameters)
         self.post.apply_configuration_bundle()
 
-        #self.post.machine_state.addCommand( start )
+        # self.post.machine_state.addCommand( start )
         result = self.post._convert_arc_move(helix)
         lines = result.split("\n")
-        speed_line = next( (l for l in lines if l.startswith("VS,") ), None )
-        self.assertIsNotNone( speed_line, "speed-line (VS) not found")
-        helix_line = next( (l for l in lines if l.startswith("CG,") ), None )
-        self.assertIsNotNone( speed_line, "helix-line (CG) not found")
+        speed_line = next((l for l in lines if l.startswith("VS,")), None)
+        self.assertIsNotNone(speed_line, "speed-line (VS) not found")
+        helix_line = next((l for l in lines if l.startswith("CG,")), None)
+        self.assertIsNotNone(speed_line, "helix-line (CG) not found")
 
         self.assertEqual(f"VS,{f:.3f},{f:.3f}", speed_line, "in mm/sec")
         self.assertEqual(expected_distance(mm=True), helix_line, "still in mm")
 
         # inch
 
-        self.post._modal_state = PPMachineState( state )
+        self.post._modal_state = PPMachineState(state)
         self.post._machine.output.units = OutputUnits.IMPERIAL
         self.post.apply_configuration_bundle()
 
-        self.post._modal_state.update( start.Parameters )
-        #self.post.machine_state.addCommand( start )
+        self.post._modal_state.update(start.Parameters)
+        # self.post.machine_state.addCommand( start )
         result = self.post._convert_arc_move(helix)
         lines = result.split("\n")
-        speed_line = next( (l for l in lines if l.startswith("VS,") ), None )
-        self.assertIsNotNone( speed_line, "speed-line (VS) not found")
-        helix_line = next( (l for l in lines if l.startswith("CG,") ), None )
-        self.assertIsNotNone( speed_line, "helix-line (CG) not found")
+        speed_line = next((l for l in lines if l.startswith("VS,")), None)
+        self.assertIsNotNone(speed_line, "speed-line (VS) not found")
+        helix_line = next((l for l in lines if l.startswith("CG,")), None)
+        self.assertIsNotNone(speed_line, "helix-line (CG) not found")
 
         self.assertEqual(f"VS,{f/25.4:.3f},{f/25.4:.3f}", speed_line, "in in/sec")
         self.assertEqual(expected_distance(mm=False), helix_line, "changed to inch")
-
 
         # 3/4 of circle
         # which just swaps start and end
         start = Path.Command(f"G0 X{center['X']} Y{center['Y']+radius} Z10 F999")
         helix = Path.Command(f"G2 X{center['X']-radius} Y{center['Y']-0} I0 J{-radius} Z9 F{f}")
 
-        self.post._modal_state = PPMachineState( state )
+        self.post._modal_state = PPMachineState(state)
         self.post._machine.output.units = OutputUnits.METRIC
-        self.post._modal_state.update( start.Parameters )
-        #self.post.machine_state.addCommand( start )
+        self.post._modal_state.update(start.Parameters)
+        # self.post.machine_state.addCommand( start )
         self.post.apply_configuration_bundle()
 
         result = self.post._convert_arc_move(helix)
         lines = result.split("\n")
-        speed_line = next( (l for l in lines if l.startswith("VS,") ), None )
-        self.assertIsNotNone( speed_line, "speed-line (VS) not found")
-        helix_line = next( (l for l in lines if l.startswith("CG,") ), None )
-        self.assertIsNotNone( speed_line, "helix-line (CG) not found")
+        speed_line = next((l for l in lines if l.startswith("VS,")), None)
+        self.assertIsNotNone(speed_line, "speed-line (VS) not found")
+        helix_line = next((l for l in lines if l.startswith("CG,")), None)
+        self.assertIsNotNone(speed_line, "helix-line (CG) not found")
 
         self.assertEqual(f"VS,{f:.3f},{f:.3f}", speed_line, "in in/sec")
-        plunge = start.Parameters['Z'] - helix.Parameters['Z'] # plunge down is positive for opensbp
-        cg = f"CG,,{center['X']-radius:.3f},{(center['Y']):.3f},0.000,{-radius:.3f},T,1,{plunge:.3f}"
-        #self.assertEqual("CG,,0.363,2.000,0.000,-0.637,T,1,1.000", helix_line, "changed to inch")
+        plunge = (
+            start.Parameters["Z"] - helix.Parameters["Z"]
+        )  # plunge down is positive for opensbp
+        cg = (
+            f"CG,,{center['X']-radius:.3f},{(center['Y']):.3f},0.000,{-radius:.3f},T,1,{plunge:.3f}"
+        )
+        # self.assertEqual("CG,,0.363,2.000,0.000,-0.637,T,1,1.000", helix_line, "changed to inch")
         self.assertEqual(cg, helix_line, "changed to inch")
 
         # CCW
@@ -492,25 +517,26 @@ class TestOpenSBPPost(PathTestUtils.PathTestBase):
         start = Path.Command(f"G0 X{center['X']} Y{center['Y']+radius} Z10 F999")
         helix = Path.Command(f"G3 X{center['X']-radius} Y{center['Y']-0} I0 J{-radius} Z9 F{f}")
 
-        self.post._modal_state = PPMachineState( state )
+        self.post._modal_state = PPMachineState(state)
         self.post._machine.output.units = OutputUnits.METRIC
-        self.post._modal_state.update( start.Parameters )
-        #self.post.machine_state.addCommand( start )
+        self.post._modal_state.update(start.Parameters)
+        # self.post.machine_state.addCommand( start )
         self.post.apply_configuration_bundle()
 
         result = self.post._convert_arc_move(helix)
         lines = result.split("\n")
-        speed_line = next( (l for l in lines if l.startswith("VS,") ), None )
-        self.assertIsNotNone( speed_line, "speed-line (VS) not found")
-        helix_line = next( (l for l in lines if l.startswith("CG,") ), None )
-        self.assertIsNotNone( speed_line, "helix-line (CG) not found")
+        speed_line = next((l for l in lines if l.startswith("VS,")), None)
+        self.assertIsNotNone(speed_line, "speed-line (VS) not found")
+        helix_line = next((l for l in lines if l.startswith("CG,")), None)
+        self.assertIsNotNone(speed_line, "helix-line (CG) not found")
 
         self.assertEqual(f"VS,{f:.3f},{f:.3f}", speed_line, "in in/sec")
-        plunge = start.Parameters['Z'] - helix.Parameters['Z'] # plunge down is positive for opensbp
+        plunge = (
+            start.Parameters["Z"] - helix.Parameters["Z"]
+        )  # plunge down is positive for opensbp
         cg = f"CG,,{center['X']-radius:.3f},{(center['Y']):.3f},0.000,{-radius:.3f},T,-1,{plunge:.3f}"
-        #self.assertEqual("CG,,0.363,2.000,0.000,-0.637,T,1,1.000", helix_line, "changed to inch")
+        # self.assertEqual("CG,,0.363,2.000,0.000,-0.637,T,1,1.000", helix_line, "changed to inch")
         self.assertEqual(cg, helix_line, "changed to inch")
-
 
     # -------------------------------------------------------------------------
     # Tool change (M6)
@@ -642,10 +668,13 @@ class TestOpenSBPPost(PathTestUtils.PathTestBase):
         """
         for fixture in ["G54"]:
             command = Path.Command(fixture, {})
-            self.profile_op.Path = Path.Path( [command] )
+            self.profile_op.Path = Path.Path([command])
             result = self.post.export2()[0][1]
             # Can appear in comments
-            self.assertFalse( re.search(r'^N\d+ +'+fixture, result, flags=re.M), f"{fixture} should be suppressed")
+            self.assertFalse(
+                re.search(r"^N\d+ +" + fixture, result, flags=re.M),
+                f"{fixture} should be suppressed",
+            )
 
     # -------------------------------------------------------------------------
     # Unit conversion (imperial output)
@@ -695,10 +724,12 @@ class TestOpenSBPPost(PathTestUtils.PathTestBase):
         # basic stuff, + something that is shopbot specific
         # FIXME: all Test*Post should do this
         # FIXME: a test-util function for gcode-name to arbitrary-good-gcode, to generate this list from Constants, etc
-        handled_gcode = [ Path.Command(g) for g in
-                # trying to list all handled gcodes, is checked below against opensbp list
-                (
-                "G0X1Y2Z3F110 G1X4Y5Z6F50 " # with F
+        handled_gcode = [
+            Path.Command(g)
+            for g in
+            # trying to list all handled gcodes, is checked below against opensbp list
+            (
+                "G0X1Y2Z3F110 G1X4Y5Z6F50 "  # with F
                 "G2X7Y8I9J10 G3X11Y12I13J14 G2X7Y8I9J10Z11 G3X11Y12I13J14Z12 G4P2 "
                 "G20 G21 G38.2X1Y2Z3 G54 G92X4Y5Z6 "
                 # The drill params don't necessarily make sense in these, we just need certain params:
@@ -707,18 +738,16 @@ class TestOpenSBPPost(PathTestUtils.PathTestBase):
                 # G85Z1R2 is simple, soon FIXME
                 "M0 M1 M3S1 M5 M6T2 M8 M9 "
                 "(comment)"
-                ).split(" ")
+            ).split(" ")
         ]
 
-        self.profile_op.Path = Path.Path( handled_gcode )
+        self.profile_op.Path = Path.Path(handled_gcode)
         self.post.export2()
         self.assertTrue(True, "No Crash")
 
         # Did we cover all the opensbp_post supported gcodes?
         # remove the redundant x0n from known, we only test xn above
-        all_supported = (
-            self.post.GCodeSupported - self.post.GCodeUnsupported
-        )
+        all_supported = self.post.GCodeSupported - self.post.GCodeUnsupported
         untried = set([p for p in all_supported if not re.search(r"0\d$", p)]) - set(
             [p.Name for p in handled_gcode]
         )
@@ -734,9 +763,9 @@ class TestOpenSBPPost(PathTestUtils.PathTestBase):
                 + Constants.GCODE_NON_CONFORMING
             )
             - self.post.GCodeUnsupported
-            - { "G90", "G91" } # not a Path nor Post thing
-            - { "G84", "G85", "G88", "G89" } # tapping, boring
-            - { "M7" }
+            - {"G90", "G91"}  # not a Path nor Post thing
+            - {"G84", "G85", "G88", "G89"}  # tapping, boring
+            - {"M7"}
         )
         untried = set([p for p in all_possible if not re.search(r"0\d$", p)]) - set(
             [p.Name for p in handled_gcode]
@@ -754,14 +783,14 @@ class TestOpenSBPPost(PathTestUtils.PathTestBase):
         self.post.apply_configuration_bundle()
 
         gcode = self.post._convert_comment(comment)
-        self.assertEqual( gcode, "' The Comment")
+        self.assertEqual(gcode, "' The Comment")
 
-        self.profile_op.Path = Path.Path( [comment] )
+        self.profile_op.Path = Path.Path([comment])
         gcode = self.post.export2()[0][1]
-        self.assertIn( "' The Comment", gcode, f"in\n---\n{gcode}\n---")
+        self.assertIn("' The Comment", gcode, f"in\n---\n{gcode}\n---")
 
         wrong_comments = [l for l in gcode.split("\n") if l.startswith("(")]
-        self.assertEqual( wrong_comments, [], f"\nShould be no '(' lines in\n---\n{gcode}\n---")
+        self.assertEqual(wrong_comments, [], f"\nShould be no '(' lines in\n---\n{gcode}\n---")
 
     def test_line_numbering(self):
         """
@@ -774,7 +803,7 @@ class TestOpenSBPPost(PathTestUtils.PathTestBase):
                 # Comment, no line-numbe
                 Path.Command("(comment-line)"),
                 # shopbot, no line-number
-                Path.Command("G2", {"F":50, "X": 20.0, "Y": 1.0, "I": 5.0, "J": 0.0, "Z": -5.0}),
+                Path.Command("G2", {"F": 50, "X": 20.0, "Y": 1.0, "I": 5.0, "J": 0.0, "Z": -5.0}),
             ]
         )
         gcode = self.post.export2()[0][1]
@@ -782,22 +811,26 @@ class TestOpenSBPPost(PathTestUtils.PathTestBase):
         lines = gcode.split("\n")
 
         # comments (native) are not numbered
-        self.assertFalse( any(l for l in lines if "comment-line" in l and re.match(r"^N\d+", l) ), f"Native comments are not line-numbered: {gcode}")
+        self.assertFalse(
+            any(l for l in lines if "comment-line" in l and re.match(r"^N\d+", l)),
+            f"Native comments are not line-numbered: {gcode}",
+        )
 
         # shopbot native must NOT get numbered
-        self.assertFalse( any(l for l in lines if re.match(r'^N\d+ +CG,', l)), f"G2->CG (helix) and is not line-numbered: {gcode}")
+        self.assertFalse(
+            any(l for l in lines if re.match(r"^N\d+ +CG,", l)),
+            f"G2->CG (helix) and is not line-numbered: {gcode}",
+        )
 
     def test_line_numbering2(self):
         """Certain pass-through MUST be line-numbered"""
-        
+
         self.post._machine.postprocessor_properties["automatic_spindle"] = True
         self.post.apply_configuration_bundle()
 
         also_shop_bot = "M3 M5".split(" ")
         # all spindle so just
-        self.profile_op.Path = Path.Path(
-            [ Path.Command(c, {"S":1}) for  c in also_shop_bot ]
-        )
+        self.profile_op.Path = Path.Path([Path.Command(c, {"S": 1}) for c in also_shop_bot])
         gcode = self.post.export2()[0][1]
 
         print(f"---\n{gcode}\n---")
@@ -805,7 +838,10 @@ class TestOpenSBPPost(PathTestUtils.PathTestBase):
 
         # gcode in also_shop_bot MUST get numbered
         # (actually, for M3 and M5, they are translated to TR)
-        self.assertFalse( any(l for l in lines if re.match(r'^(M3|M5)', l)), f"M3|M5 must be line-numbered: {gcode}")
+        self.assertFalse(
+            any(l for l in lines if re.match(r"^(M3|M5)", l)),
+            f"M3|M5 must be line-numbered: {gcode}",
+        )
 
     @unittest.expectedFailure
     def test_gcode_passthrough(self):
@@ -838,7 +874,7 @@ class TestOpenSBPPost(PathTestUtils.PathTestBase):
             [
                 Path.Command("G0", {"X": 10.0, "Y": 0.0, "Z": -1.0, "F": 500.0}),
                 # identical G01's -> elide one
-                Path.Command("G1", {"F":55, "X": 0.0, "Y": 0.0, "Z": 5.0}),
+                Path.Command("G1", {"F": 55, "X": 0.0, "Y": 0.0, "Z": 5.0}),
                 Path.Command("G1", {"X": 0.0, "Y": 0.0, "Z": 5.0}),
                 # we know shopbot must translate a helix, using a relative Z
                 # so these are identical output, but not "duplicates"
@@ -890,11 +926,7 @@ class TestOpenSBPPost(PathTestUtils.PathTestBase):
         self.post._machine.output.output_header = False
         self.post.apply_configuration_bundle()
 
-        self.profile_op.Path = Path.Path(
-            [
-                Path.Command("G4 P3")
-            ]
-        )
+        self.profile_op.Path = Path.Path([Path.Command("G4 P3")])
         gcode = self.post.export2()[0][1]
 
         self.any_line_startswith("G4", gcode.splitlines())
@@ -910,7 +942,7 @@ class TestOpenSBPPost(PathTestUtils.PathTestBase):
 
         self.profile_op.Path = Path.Path(
             [
-                Path.Command("G0 X0 Y0 Z10"), # establish Z
+                Path.Command("G0 X0 Y0 Z10"),  # establish Z
                 Path.Command("G2 X7 Y8 I9 J10 F50 Z10"),
                 Path.Command("G3 X11 Y12 I13 J14 F50 Z10"),
             ]
@@ -928,12 +960,7 @@ class TestOpenSBPPost(PathTestUtils.PathTestBase):
         self.post._machine.output.output_header = False
         self.post.apply_configuration_bundle()
 
-        self.profile_op.Path = Path.Path(
-            [
-                Path.Command("G20"),
-                Path.Command("G21")
-            ]
-        )
+        self.profile_op.Path = Path.Path([Path.Command("G20"), Path.Command("G21")])
         gcode = self.post.export2()[0][1]
 
         self.assertIn("G20", gcode.splitlines())
@@ -977,7 +1004,7 @@ class TestOpenSBPPost(PathTestUtils.PathTestBase):
         self.assertIn("M8", gcode.splitlines())
         self.assertIn("M9", gcode.splitlines())
 
-    @unittest.expectedFailure # FIXME: when duplicates.commands is lifted to Postable world
+    @unittest.expectedFailure  # FIXME: when duplicates.commands is lifted to Postable world
     def test_program_modal_numbered(self):
         """
         duplicate commands that leave Z as the head need to be numbered
@@ -990,8 +1017,8 @@ class TestOpenSBPPost(PathTestUtils.PathTestBase):
 
         self.profile_op.Path = Path.Path(
             [
-                Path.Command("G1 X1 Y2 Z9"), # "Z3"
-                Path.Command("G1 X1 Y2 Z3"), # "Z3" is a shopbot command
+                Path.Command("G1 X1 Y2 Z9"),  # "Z3"
+                Path.Command("G1 X1 Y2 Z3"),  # "Z3" is a shopbot command
             ]
         )
         gcode = self.post.export2()[0][1]
@@ -1001,16 +1028,13 @@ class TestOpenSBPPost(PathTestUtils.PathTestBase):
     def test_G82(self):
         """for the dwell"""
         self.profile_op.Path = Path.Path(
-            [ Path.Command(g) for g in [
-                "G98",
-                "G0 X0.0 Y0.0 Z10.0 F110",
-                "G82 X90.0 Y90.0 F59 R9.9 Z0 L2 P9"
-                ]
+            [
+                Path.Command(g)
+                for g in ["G98", "G0 X0.0 Y0.0 Z10.0 F110", "G82 X90.0 Y90.0 F59 R9.9 Z0 L2 P9"]
             ]
         )
         gcode = self.post.export2()[0][1]
 
-        
         self.assertIn("G4 ", gcode, gcode)
 
     def test_drill_cycles_translated(self):
@@ -1018,26 +1042,29 @@ class TestOpenSBPPost(PathTestUtils.PathTestBase):
 
         drill_codes = Constants.GCODE_DRILL_EXTENDED + Constants.GCODE_MOVE_DRILL
 
-        #self.post._machine.output.comments.enabled = False
-        #self.post.apply_configuration_bundle()
+        # self.post._machine.output.comments.enabled = False
+        # self.post.apply_configuration_bundle()
 
         self.profile_op.Path = Path.Path(
-            [ Path.Command(g) for g in [
-                "G98",
-                "G0 X0.0 Y0.0 Z10.0 F110",
-                # tweak the comment gcode so it can't match
-                "(g83)",
-                "G83 X10.0 Y10.0 Z0 F100 R9.0 Q4",
-                # move +xy, move z->R, drill Z, z->R,
-                "(g81)",
-                "G81 X10.0 Y10.0 F100 R9.0 Z0 L2",
-                "G0 X1.0 Y2.0 Z10.0",
-                "(g82)",
-                "G82 X10.0 Y10.0 F100 R9.0 Z0 L2 P3",
-                "G0 X3.0 Y4.0 Z10.0 F110",
-                "(g82 w/Q)",
-                "G81 X10.0 Y10.0 F100 R9.0 Z0",
-            ]]
+            [
+                Path.Command(g)
+                for g in [
+                    "G98",
+                    "G0 X0.0 Y0.0 Z10.0 F110",
+                    # tweak the comment gcode so it can't match
+                    "(g83)",
+                    "G83 X10.0 Y10.0 Z0 F100 R9.0 Q4",
+                    # move +xy, move z->R, drill Z, z->R,
+                    "(g81)",
+                    "G81 X10.0 Y10.0 F100 R9.0 Z0 L2",
+                    "G0 X1.0 Y2.0 Z10.0",
+                    "(g82)",
+                    "G82 X10.0 Y10.0 F100 R9.0 Z0 L2 P3",
+                    "G0 X3.0 Y4.0 Z10.0 F110",
+                    "(g82 w/Q)",
+                    "G81 X10.0 Y10.0 F100 R9.0 Z0",
+                ]
+            ]
         )
         gcode = self.post.export2()[0][1]
 
@@ -1063,8 +1090,10 @@ class TestOpenSBPPost(PathTestUtils.PathTestBase):
         expect = """&ToolName=1
 &Tool=1
 """
-        
-        self.assertIn( expect, gcode, F"In\n---{gcode}\n---" ) # FIXME: a diff-like would be much better
+
+        self.assertIn(
+            expect, gcode, f"In\n---{gcode}\n---"
+        )  # FIXME: a diff-like would be much better
 
     @unittest.expectedFailure
     def test_todo(self):
