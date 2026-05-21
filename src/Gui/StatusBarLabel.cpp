@@ -29,6 +29,8 @@
 #include <QAction>
 #include <QContextMenuEvent>
 #include <QHideEvent>
+#include <QPointer>
+#include <QTimer>
 
 #include <utility>
 
@@ -117,23 +119,33 @@ void StatusBarLabel::buildToggleMenu(QMenu& menu, QStatusBar* statusBar)
 
 void StatusBarLabel::contextMenuEvent(QContextMenuEvent* event)
 {
-    QMenu menu(this);
+    event->accept();
 
-    if (auto* statusBar = qobject_cast<QStatusBar*>(parentWidget())) {
-        buildToggleMenu(menu, statusBar);
-    }
-
-    if (textInteractionFlags() & Qt::TextSelectableByMouse) {
-        menu.addSeparator();  // ----------
-
-        // Copy + Select All
-        menu.addAction(tr("Copy"), [this]() {
-            QApplication::clipboard()->setText(this->selectedText());
-        });
-        menu.addAction(tr("Select All"), [this]() { this->setSelection(0, this->text().length()); });
-    }
-
-    menu.exec(event->globalPos());
+    const QPoint globalPos = event->globalPos();
+    QPointer<StatusBarLabel> self(this);
+    QTimer::singleShot(0, this, [self, globalPos]() {
+        if (!self) {
+            return;
+        }
+        QMenu menu(self);
+        if (auto* statusBar = qobject_cast<QStatusBar*>(self->parentWidget())) {
+            buildToggleMenu(menu, statusBar);
+        }
+        if (self->textInteractionFlags() & Qt::TextSelectableByMouse) {
+            menu.addSeparator();
+            menu.addAction(tr("Copy"), [self]() {
+                if (self) {
+                    QApplication::clipboard()->setText(self->selectedText());
+                }
+            });
+            menu.addAction(tr("Select All"), [self]() {
+                if (self) {
+                    self->setSelection(0, self->text().length());
+                }
+            });
+        }
+        menu.exec(globalPos);
+    });
 }
 
 void StatusBarLabel::setVisible(bool visible)
