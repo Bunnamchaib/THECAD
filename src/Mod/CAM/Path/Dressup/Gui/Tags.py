@@ -54,7 +54,7 @@ class PathDressupTagTaskPanel:
         self.obj.Proxy.obj = obj
         self.viewProvider = viewProvider
         self.form = FreeCADGui.PySideUic.loadUi(":/panels/HoldingTagsEdit.ui")
-        self.getPoint = PathGetPoint.TaskPanel(self.form.gbTmp, True)
+        self.getPoint = PathGetPoint.TaskPanel(self.form.cbTagGeneration, True)
         self.jvo = PathUtils.findParentJob(obj).ViewObject
         if jvoVisibility is None:
             FreeCAD.ActiveDocument.openTransaction("Edit HoldingTags Dress-up")
@@ -128,7 +128,10 @@ class PathDressupTagTaskPanel:
     def getFields(self):
         width = FreeCAD.Units.Quantity(self.form.ifWidth.text()).Value
         height = FreeCAD.Units.Quantity(self.form.ifHeight.text()).Value
+        radius = FreeCAD.Units.Quantity(self.form.ifRadius.text()).Value
         angle = self.form.dsbAngle.value()
+        minCount = self.form.sbMinCount.value()
+        maxCount = self.form.sbMaxCount.value()
 
         tags = self.getTags(True)
         positions = []
@@ -147,11 +150,20 @@ class PathDressupTagTaskPanel:
         if angle != self.obj.Angle:
             self.obj.Angle = angle
             self.isDirty = True
+        if radius != self.obj.Radius:
+            self.obj.Radius = radius
+            self.isDirty = True
         if positions != self.obj.Positions:
             self.obj.Positions = positions
             self.isDirty = True
         if disabled != self.obj.Disabled:
             self.obj.Disabled = disabled
+            self.isDirty = True
+        if minCount != self.obj.Proxy.minCount:
+            self.obj.Proxy.minCount = minCount
+            self.isDirty = True
+        if maxCount != self.obj.Proxy.maxCount:
+            self.obj.Proxy.maxCount = maxCount
             self.isDirty = True
 
     def updateTagsView(self):
@@ -186,9 +198,8 @@ class PathDressupTagTaskPanel:
             self.form.pbSwitch.setText("Disable All")
 
     def generateNewTags(self):
-        count = self.form.sbCount.value()
-        Path.Log.track(count)
-        if not self.obj.Proxy.generateTags(self.obj, count):
+        self.getFields()
+        if not self.obj.Proxy.generateTags(self.obj):
             self.obj.Proxy.execute(self.obj)
         self.Positions = self.obj.Positions
         self.Disabled = self.obj.Disabled
@@ -256,7 +267,6 @@ class PathDressupTagTaskPanel:
             self.updateTagsView()
         else:
             Path.Log.notice("ignore new tag at %s (obj=%s, on-path=%d" % (point, obj, 0))
-        self.form.gbTmp.hide()
 
     def addNewTag(self):
         self.tags = self.getTags(True)
@@ -272,7 +282,6 @@ class PathDressupTagTaskPanel:
                 else:
                     tags.append((x, y, enabled))
             self.updateTagsViewWith(tags)
-        self.form.gbTmp.hide()
 
     def editTag(self, item):
         if item:
@@ -288,7 +297,6 @@ class PathDressupTagTaskPanel:
 
     def setFields(self):
         self.updateTagsView()
-        self.form.sbCount.setValue(int(len(self.Positions) / self.obj.Proxy.amountClosedWires))
         self.form.ifHeight.setText(
             FreeCAD.Units.Quantity(self.obj.Height, FreeCAD.Units.Length).UserString
         )
@@ -296,6 +304,11 @@ class PathDressupTagTaskPanel:
             FreeCAD.Units.Quantity(self.obj.Width, FreeCAD.Units.Length).UserString
         )
         self.form.dsbAngle.setValue(self.obj.Angle)
+        self.form.ifRadius.setText(
+            FreeCAD.Units.Quantity(self.obj.Radius, FreeCAD.Units.Length).UserString
+        )
+        self.form.sbMinCount.setValue(self.obj.Proxy.minCount)
+        self.form.sbMaxCount.setValue(self.obj.Proxy.maxCount)
 
     def setupUi(self):
         self.Positions = self.obj.Positions
@@ -306,8 +319,6 @@ class PathDressupTagTaskPanel:
 
         if self.obj.Proxy.supportsTagGeneration(self.obj):
             self.form.pbGenerate.clicked.connect(self.generateNewTags)
-
-        self.form.gbTmp.hide()  # empty widget for PathGetPoint
 
         objs = FreeCAD.ActiveDocument.Objects
         if any(o for o in objs if "DressupTag" in o.Name and self.obj.Name != o.Name):

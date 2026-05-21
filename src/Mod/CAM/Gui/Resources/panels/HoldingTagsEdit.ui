@@ -48,6 +48,9 @@
           <property name="toolTip">
            <string>Plunge angle for ascent and descent of holding tag</string>
           </property>
+          <property name="suffix">
+           <string> °</string>
+          </property>
           <property name="minimum">
            <double>5.000000000000000</double>
           </property>
@@ -88,17 +91,14 @@
         <item row="1" column="0">
          <widget class="QLabel" name="label_5">
           <property name="text">
-           <string>Number</string>
+           <string>Radius</string>
           </property>
          </widget>
         </item>
         <item row="1" column="1">
-         <widget class="QSpinBox" name="sbCount">
+         <widget class="Gui::InputField" name="ifRadius">
           <property name="toolTip">
-           <string>Use Replace All button to create the specified number of tags for each bottom path/wire</string>
-          </property>
-          <property name="minimum">
-           <number>1</number>
+           <string>Radius of the fillet at the top. If the radius is too big for the tag shape it gets reduced to the maximum possible radius - resulting in a spherical shape.</string>
           </property>
          </widget>
         </item>
@@ -131,16 +131,6 @@
         <number>0</number>
        </property>
        <item row="0" column="0">
-        <widget class="QPushButton" name="pbGenerate">
-         <property name="toolTip">
-          <string>Create the specified number of tags for each bottom path/wire</string>
-         </property>
-         <property name="text">
-          <string>Replace All</string>
-         </property>
-        </widget>
-       </item>
-       <item row="1" column="0">
         <widget class="QPushButton" name="pbClear">
          <property name="toolTip">
           <string>Remove all tags from list</string>
@@ -150,7 +140,7 @@
          </property>
         </widget>
        </item>
-       <item row="2" column="0">
+       <item row="1" column="0">
         <widget class="QPushButton" name="pbRemove">
          <property name="toolTip">
           <string>Remove selected tag from list</string>
@@ -160,7 +150,7 @@
          </property>
         </widget>
        </item>
-       <item row="3" column="0">
+       <item row="2" column="0">
         <widget class="QPushButton" name="pbEdit">
          <property name="toolTip">
           <string>Edit position of selected tag</string>
@@ -170,7 +160,7 @@
          </property>
         </widget>
        </item>
-       <item row="4" column="0">
+       <item row="3" column="0">
         <widget class="QPushButton" name="pbAdd">
          <property name="toolTip">
           <string>Add new tags</string>
@@ -180,7 +170,7 @@
          </property>
         </widget>
        </item>
-       <item row="5" column="0">
+       <item row="4" column="0">
         <widget class="QPushButton" name="pbSwitch">
          <property name="toolTip">
           <string>Enable/disable all tags</string>
@@ -190,7 +180,7 @@
          </property>
         </widget>
        </item>
-       <item row="6" column="0">
+       <item row="5" column="0">
         <widget class="QPushButton" name="pbCopy">
          <property name="toolTip">
           <string>Replace all tags by tags from another DressupTag</string>
@@ -205,7 +195,69 @@
     </layout>
    </item>
    <item row="3" column="0">
-    <widget class="QGroupBox" name="gbTmp"/>
+    <widget class="QGroupBox" name="cbTagGeneration">
+     <property name="title">
+      <string>Auto Generate</string>
+     </property>
+     <layout class="QGridLayout" name="gridLayout_3">
+      <item row="0" column="0">
+       <widget class="QLabel" name="label_3">
+        <property name="text">
+         <string>Min</string>
+        </property>
+       </widget>
+      </item>
+      <item row="0" column="1">
+       <widget class="QSpinBox" name="sbMinCount">
+        <property name="toolTip">
+         <string>Minimum number of tags per short wire</string>
+        </property>
+        <property name="maximumSize">
+         <size>
+          <width>45</width>
+          <height>45</height>
+         </size>
+        </property>
+        <property name="minimum">
+         <number>1</number>
+        </property>
+       </widget>
+      </item>
+      <item row="0" column="2">
+       <widget class="QLabel" name="label_3">
+        <property name="text">
+         <string>Max</string>
+        </property>
+       </widget>
+      </item>
+      <item row="0" column="3">
+       <widget class="QSpinBox" name="sbMaxCount">
+        <property name="toolTip">
+         <string>Maximum number of tags per long wire</string>
+        </property>
+        <property name="maximumSize">
+         <size>
+          <width>45</width>
+          <height>45</height>
+         </size>
+        </property>
+        <property name="minimum">
+         <number>1</number>
+        </property>
+       </widget>
+      </item>
+      <item row="0" column="4">
+       <widget class="QPushButton" name="pbGenerate">
+        <property name="toolTip">
+         <string>Create the specified number of tags for each bottom wire</string>
+        </property>
+        <property name="text">
+         <string>Replace Existing Tags</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
    </item>
   </layout>
  </widget>
