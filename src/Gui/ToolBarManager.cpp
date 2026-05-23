@@ -23,17 +23,22 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QByteArray>
 #include <QHBoxLayout>
+#include <QMap>
 #include <QMenuBar>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPointer>
+#include <QSet>
 #include <QStatusBar>
 #include <QToolBar>
 #include <QToolButton>
 #include <QStyleOption>
 
 
+#include <algorithm>
+#include <tuple>
 #include <boost/algorithm/string/predicate.hpp>
 
 #include <Base/Tools.h>
@@ -44,17 +49,481 @@
 #include "Command.h"
 #include "MainWindow.h"
 #include "OverlayWidgets.h"
+#include "Workbench.h"
+#include "WorkbenchManager.h"
 #include "WidgetFactory.h"
 
 
 using namespace Gui;
 
+namespace
+{
+constexpr auto ToolBarPersistenceKeyProperty = "_fc_toolbar_persistence_key";
+constexpr auto ToolBarPublicPersistenceKeyProperty = "PersistenceKey";
+constexpr auto ToolBarTierProperty = "_fc_toolbar_tier";
+constexpr auto ToolBarPublicTierProperty = "Tier";
+
+QStringList splitLayoutState(const std::string& value)
+{
+    if (value.empty()) {
+        return {};
+    }
+
+    return QString::fromUtf8(value.c_str()).split(QLatin1Char(','), Qt::SkipEmptyParts);
+}
+
+struct ToolBarLayoutEntry
+{
+    bool toolbarBreak = false;
+    QString serializedKey;
+    ToolBarManager::PersistenceId id;
+};
+
+struct ToolBarLayoutState
+{
+    bool saved = false;
+    QList<ToolBarLayoutEntry> top;
+    QList<ToolBarLayoutEntry> left;
+    QList<ToolBarLayoutEntry> right;
+    QList<ToolBarLayoutEntry> bottom;
+};
+
+QString serializeToolBarPersistenceId(const ToolBarManager::PersistenceId& id);
+
+ToolBarManager::PersistenceId makeToolBarPersistenceId(const QString& persistenceKey)
+{
+    ToolBarManager::PersistenceId id;
+    if (persistenceKey.isEmpty()) {
+        return id;
+    }
+
+    const auto parts = persistenceKey.split(QLatin1Char(':'), Qt::KeepEmptyParts);
+    if (parts.isEmpty()) {
+        return id;
+    }
+
+    const auto scope = parts.front();
+    if (scope == QLatin1String("shared") || scope == QLatin1String("global")) {
+        id.scopeId.scope = ToolBarManager::Scope::Shared;
+        id.toolbar = parts.back();
+        id.sharedPrefix = (scope == QLatin1String("global"))
+            ? ToolBarManager::PersistenceId::SharedPrefix::Global
+            : ToolBarManager::PersistenceId::SharedPrefix::Shared;
+        return id;
+    }
+
+    if (scope == QLatin1String("wb") && parts.size() >= 3) {
+        id.scopeId.scope = ToolBarManager::Scope::Workbench;
+        id.scopeId.workbench = parts.at(1);
+        id.toolbar = parts.back();
+        return id;
+    }
+
+    if (scope == QLatin1String("ctx") && parts.size() >= 4) {
+        id.scopeId.scope = ToolBarManager::Scope::Contextual;
+        id.scopeId.workbench = parts.at(1);
+        id.scopeId.context = parts.mid(2, parts.size() - 3).join(QLatin1Char(':'));
+        id.toolbar = parts.back();
+        return id;
+    }
+
+    id.toolbar = parts.back();
+    return id;
+}
+
+QString layoutEntryKey(const ToolBarLayoutEntry& entry)
+{
+    if (entry.toolbarBreak) {
+        return QStringLiteral("Break");
+    }
+
+    if (!entry.serializedKey.isEmpty()) {
+        return entry.serializedKey;
+    }
+
+    return serializeToolBarPersistenceId(entry.id);
+}
+
+ToolBarLayoutEntry makeToolBarLayoutEntry(const QString& entry)
+{
+    if (entry == QStringLiteral("Break")) {
+        ToolBarLayoutEntry layoutEntry;
+        layoutEntry.toolbarBreak = true;
+        return layoutEntry;
+    }
+
+    ToolBarLayoutEntry layoutEntry;
+    layoutEntry.serializedKey = entry;
+    layoutEntry.id = makeToolBarPersistenceId(entry);
+    return layoutEntry;
+}
+
+ToolBarLayoutEntry makeToolBarLayoutEntry(const ToolBarManager::PersistenceId& id)
+{
+    ToolBarLayoutEntry layoutEntry;
+    layoutEntry.id = id;
+    return layoutEntry;
+}
+
+QList<ToolBarLayoutEntry> readToolBarLayoutEntries(const std::string& value)
+{
+    QList<ToolBarLayoutEntry> entries;
+    for (const auto& entry : splitLayoutState(value)) {
+        entries.push_back(makeToolBarLayoutEntry(entry));
+    }
+    return entries;
+}
+
+void writeToolBarLayoutEntries(
+    const ParameterGrp::handle& group,
+    const char* key,
+    const QList<ToolBarLayoutEntry>& entries
+)
+{
+    QStringList layout;
+    for (const auto& entry : entries) {
+        const auto serializedKey = layoutEntryKey(entry);
+        if (!serializedKey.isEmpty()) {
+            layout << serializedKey;
+        }
+    }
+    group->SetASCII(key, layout.join(QLatin1Char(',')).toUtf8().constData());
+}
+
+ToolBarLayoutState readToolBarLayoutState(const ParameterGrp::handle& group)
+{
+    if (!group) {
+        return {};
+    }
+
+    return {
+        .saved = group->GetBool("Saved", false),
+        .top = readToolBarLayoutEntries(group->GetASCII("Top")),
+        .left = readToolBarLayoutEntries(group->GetASCII("Left")),
+        .right = readToolBarLayoutEntries(group->GetASCII("Right")),
+        .bottom = readToolBarLayoutEntries(group->GetASCII("Bottom")),
+    };
+}
+
+void writeToolBarLayoutState(const ParameterGrp::handle& group, const ToolBarLayoutState& state)
+{
+    if (!group) {
+        return;
+    }
+
+    group->SetBool("Saved", state.saved);
+    writeToolBarLayoutEntries(group, "Top", state.top);
+    writeToolBarLayoutEntries(group, "Left", state.left);
+    writeToolBarLayoutEntries(group, "Right", state.right);
+    writeToolBarLayoutEntries(group, "Bottom", state.bottom);
+}
+
+QString toolBarScopeLabel(ToolBarManager::Scope scope)
+{
+    switch (scope) {
+        case ToolBarManager::Scope::Shared:
+            return QApplication::translate("MainWindow", "Shared");
+        case ToolBarManager::Scope::Workbench:
+            return QApplication::translate("MainWindow", "Workbench");
+        case ToolBarManager::Scope::Contextual:
+            return QApplication::translate("MainWindow", "Contextual");
+        case ToolBarManager::Scope::Legacy:
+            return QApplication::translate("MainWindow", "Unscoped");
+    }
+
+    return {};
+}
+
+QString serializeToolBarPersistenceId(const ToolBarManager::PersistenceId& id)
+{
+    if (id.toolbar.isEmpty()) {
+        return {};
+    }
+
+    QStringList segments;
+    switch (id.scopeId.scope) {
+        case ToolBarManager::Scope::Shared:
+            segments.push_back(
+                id.sharedPrefix == ToolBarManager::PersistenceId::SharedPrefix::Global
+                    ? QStringLiteral("global")
+                    : QStringLiteral("shared")
+            );
+            break;
+        case ToolBarManager::Scope::Workbench:
+            if (id.scopeId.workbench.isEmpty()) {
+                return {};
+            }
+            segments.push_back(QStringLiteral("wb"));
+            segments.push_back(id.scopeId.workbench);
+            break;
+        case ToolBarManager::Scope::Contextual:
+            if (id.scopeId.workbench.isEmpty() || id.scopeId.context.isEmpty()) {
+                return {};
+            }
+            segments.push_back(QStringLiteral("ctx"));
+            segments.push_back(id.scopeId.workbench);
+            segments.push_back(id.scopeId.context);
+            break;
+        case ToolBarManager::Scope::Legacy:
+            break;
+    }
+
+    segments.push_back(id.toolbar);
+    return segments.join(QLatin1Char(':'));
+}
+
+QString serializeLayoutContextId(const ToolBarManager::ToolbarScopeId& scopeId)
+{
+    switch (scopeId.scope) {
+        case ToolBarManager::Scope::Workbench:
+            if (scopeId.workbench.isEmpty() || !scopeId.context.isEmpty()) {
+                return {};
+            }
+            return scopeId.workbench;
+        case ToolBarManager::Scope::Contextual:
+            if (scopeId.workbench.isEmpty() || scopeId.context.isEmpty()) {
+                return {};
+            }
+            return QStringLiteral("ctx:%1:%2").arg(scopeId.workbench, scopeId.context);
+        case ToolBarManager::Scope::Legacy:
+        case ToolBarManager::Scope::Shared:
+            return {};
+    }
+
+    return {};
+}
+
+bool isValidToolbarLayoutContext(const ToolBarManager::ToolbarScopeId& scopeId)
+{
+    return !serializeLayoutContextId(scopeId).isEmpty();
+}
+
+ToolBarManager::ToolbarScopeId usableToolbarLayoutContext(const ToolBarManager::ToolbarScopeId& scopeId)
+{
+    return isValidToolbarLayoutContext(scopeId) ? scopeId : ToolBarManager::ToolbarScopeId {};
+}
+
+ToolBarItem::Tier defaultToolBarTier(ToolBarItem::DefaultVisibility visibility)
+{
+    switch (visibility) {
+        case ToolBarItem::DefaultVisibility::Visible:
+            return ToolBarItem::Tier::Recommended;
+        case ToolBarItem::DefaultVisibility::Hidden:
+            return ToolBarItem::Tier::Secondary;
+        case ToolBarItem::DefaultVisibility::Unavailable:
+            return ToolBarItem::Tier::Contextual;
+    }
+
+    return ToolBarItem::Tier::Recommended;
+}
+
+QString toolBarTierName(ToolBarItem::Tier tier)
+{
+    switch (tier) {
+        case ToolBarItem::Tier::Recommended:
+            return QStringLiteral("recommended");
+        case ToolBarItem::Tier::Secondary:
+            return QStringLiteral("secondary");
+        case ToolBarItem::Tier::Advanced:
+            return QStringLiteral("advanced");
+        case ToolBarItem::Tier::Contextual:
+            return QStringLiteral("contextual");
+    }
+
+    return {};
+}
+
+ToolBarItem::Tier parseToolBarTier(const QString& tierName)
+{
+    if (tierName == QLatin1String("secondary")) {
+        return ToolBarItem::Tier::Secondary;
+    }
+    if (tierName == QLatin1String("advanced")) {
+        return ToolBarItem::Tier::Advanced;
+    }
+    if (tierName == QLatin1String("contextual")) {
+        return ToolBarItem::Tier::Contextual;
+    }
+
+    return ToolBarItem::Tier::Recommended;
+}
+
+QString toolBarTierLabel(ToolBarItem::Tier tier)
+{
+    switch (tier) {
+        case ToolBarItem::Tier::Recommended:
+            return QApplication::translate("MainWindow", "Recommended");
+        case ToolBarItem::Tier::Secondary:
+            return QApplication::translate("MainWindow", "Secondary");
+        case ToolBarItem::Tier::Advanced:
+            return QApplication::translate("MainWindow", "Advanced");
+        case ToolBarItem::Tier::Contextual:
+            return QApplication::translate("MainWindow", "Contextual");
+    }
+
+    return {};
+}
+
+QString decoratedToolBarActionText(const QToolBar* toolbar)
+{
+    if (!toolbar) {
+        return {};
+    }
+
+    auto action = toolbar->toggleViewAction();
+    if (!action) {
+        return {};
+    }
+
+    const auto text = action->text();
+    const auto tier = ToolBarManager::toolBarTier(toolbar);
+    if (tier == ToolBarItem::Tier::Recommended || tier == ToolBarItem::Tier::Contextual) {
+        return text;
+    }
+
+    const auto tierLabel = ToolBarManager::toolBarTierLabel(tier);
+    if (text.isEmpty() || tierLabel.isEmpty()) {
+        return text;
+    }
+
+    return QApplication::translate("MainWindow", "%1 (%2)").arg(text, tierLabel);
+}
+
+QString legacyToolBarKey(const QToolBar* toolbar)
+{
+    if (!toolbar) {
+        return {};
+    }
+
+    const auto legacyKey = toolbar->objectName();
+    if (legacyKey.isEmpty() || legacyKey == ToolBarManager::toolBarPersistenceKey(toolbar)) {
+        return {};
+    }
+
+    return legacyKey;
+}
+
+QString stringPropertyValue(const QObject* object, const char* propertyName)
+{
+    if (!object || !propertyName) {
+        return {};
+    }
+
+    const auto property = object->property(propertyName);
+    if (!property.isValid()) {
+        return {};
+    }
+
+    return property.toString();
+}
+
+template<typename T, typename MapGetter>
+QMap<QString, T> toLookup(const ParameterGrp::handle& group, MapGetter&& getMap)
+{
+    QMap<QString, T> values;
+    if (!group) {
+        return values;
+    }
+
+    for (const auto& [key, value] : getMap(group)) {
+        values.insert(QString::fromUtf8(key.c_str()), static_cast<T>(value));
+    }
+
+    return values;
+}
+
+template<typename T>
+bool lookupValue(const QMap<QString, T>& values, const QString& key, T* result)
+{
+    auto it = values.constFind(key);
+    if (it == values.cend()) {
+        return false;
+    }
+
+    if (result) {
+        *result = it.value();
+    }
+
+    return true;
+}
+
+template<typename T>
+bool lookupToolBarValue(
+    const QMap<QString, T>& primaryValues,
+    const QMap<QString, T>& fallbackValues,
+    const QToolBar* toolbar,
+    T* result
+)
+{
+    if (!toolbar) {
+        return false;
+    }
+
+    const auto key = ToolBarManager::toolBarPersistenceKey(toolbar);
+    if (!key.isEmpty() && lookupValue(primaryValues, key, result)) {
+        return true;
+    }
+
+    const auto legacyKey = legacyToolBarKey(toolbar);
+    if (!legacyKey.isEmpty() && lookupValue(primaryValues, legacyKey, result)) {
+        return true;
+    }
+
+    if (!key.isEmpty() && lookupValue(fallbackValues, key, result)) {
+        return true;
+    }
+
+    if (!legacyKey.isEmpty() && lookupValue(fallbackValues, legacyKey, result)) {
+        return true;
+    }
+
+    return false;
+}
+
+QList<ToolBarLayoutEntry> remapLegacyLayoutEntries(
+    const QList<ToolBarLayoutEntry>& layout,
+    const QMap<QString, QString>& aliases
+)
+{
+    QList<ToolBarLayoutEntry> normalized;
+    QSet<QString> knownKeys;
+    for (const auto& entry : layout) {
+        if (entry.toolbarBreak) {
+            normalized << entry;
+            continue;
+        }
+
+        const auto mappedEntry = aliases.value(layoutEntryKey(entry), layoutEntryKey(entry));
+        if (!knownKeys.contains(mappedEntry)) {
+            normalized << makeToolBarLayoutEntry(mappedEntry);
+            knownKeys.insert(mappedEntry);
+        }
+    }
+
+    return normalized;
+}
+
+void moveToolBarPreservingVisibility(MainWindow* mainWindow, QToolBar* toolbar, Qt::ToolBarArea area)
+{
+    bool visible = toolbar->isVisible();
+    if (!visible) {
+        // QMainWindow does not reliably re-place hidden toolbars when restoring a saved layout.
+        toolbar->setVisible(true);
+    }
+
+    mainWindow->addToolBar(area, toolbar);
+    toolbar->setVisible(visible);
+}
+}  // namespace
+
 ToolBarItem::ToolBarItem()
     : visibilityPolicy(DefaultVisibility::Visible)
+    , _tier(defaultToolBarTier(visibilityPolicy))
 {}
 
 ToolBarItem::ToolBarItem(ToolBarItem* item, DefaultVisibility visibilityPolicy)
     : visibilityPolicy(visibilityPolicy)
+    , _tier(defaultToolBarTier(visibilityPolicy))
 {
     if (item) {
         item->appendItem(this);
@@ -74,6 +543,50 @@ void ToolBarItem::setCommand(const std::string& name)
 const std::string& ToolBarItem::command() const
 {
     return _name;
+}
+
+bool ToolBarItem::hasPersistenceKey() const
+{
+    return !_persistenceKey.empty();
+}
+
+void ToolBarItem::setPersistenceKey(const std::string& key)
+{
+    _persistenceKey = key;
+}
+
+const std::string& ToolBarItem::persistenceKey() const
+{
+    if (_persistenceKey.empty()) {
+        return _name;
+    }
+
+    return _persistenceKey;
+}
+
+bool ToolBarManager::PersistenceId::isEmpty() const
+{
+    return toolbar.isEmpty();
+}
+
+bool ToolBarManager::ToolbarScopeId::isEmpty() const
+{
+    return scope == Scope::Legacy && workbench.isEmpty() && context.isEmpty();
+}
+
+ToolBarManager::ToolbarScopeId ToolBarManager::PersistenceId::toolbarScopeId() const
+{
+    return scopeId;
+}
+
+void ToolBarItem::setTier(Tier tier)
+{
+    _tier = tier;
+}
+
+ToolBarItem::Tier ToolBarItem::tier() const
+{
+    return _tier;
 }
 
 bool ToolBarItem::hasItems() const
@@ -100,6 +613,10 @@ ToolBarItem* ToolBarItem::copy() const
 {
     auto root = new ToolBarItem;
     root->setCommand(command());
+    if (!_persistenceKey.empty()) {
+        root->setPersistenceKey(_persistenceKey);
+    }
+    root->setTier(_tier);
 
     QList<ToolBarItem*> items = getItems();
     for (auto it : items) {
@@ -394,6 +911,208 @@ ToolBarManager* ToolBarManager::getInstance()
     return _instance;
 }
 
+QString ToolBarManager::toolBarPersistenceKey(const ToolBarItem* item)
+{
+    if (!item) {
+        return {};
+    }
+
+    return QString::fromUtf8(item->persistenceKey().c_str());
+}
+
+QString ToolBarManager::toolBarPersistenceKey(const QToolBar* toolbar)
+{
+    if (!toolbar) {
+        return {};
+    }
+
+    for (const auto* propertyName :
+         {ToolBarPublicPersistenceKeyProperty, ToolBarPersistenceKeyProperty}) {
+        const auto key = stringPropertyValue(toolbar, propertyName);
+        if (!key.isEmpty()) {
+            return key;
+        }
+    }
+
+    return toolbar->objectName();
+}
+
+ToolBarManager::PersistenceId ToolBarManager::toolBarPersistenceId(const QString& persistenceKey)
+{
+    return makeToolBarPersistenceId(persistenceKey);
+}
+
+ToolBarManager::PersistenceId ToolBarManager::toolBarPersistenceId(const ToolBarItem* item)
+{
+    return toolBarPersistenceId(toolBarPersistenceKey(item));
+}
+
+ToolBarManager::PersistenceId ToolBarManager::toolBarPersistenceId(const QToolBar* toolbar)
+{
+    return toolBarPersistenceId(toolBarPersistenceKey(toolbar));
+}
+
+ToolBarManager::ToolbarScopeId ToolBarManager::layoutContextId(const QString& context)
+{
+    if (context.isEmpty()) {
+        return {};
+    }
+
+    if (context.startsWith(QStringLiteral("ctx:"))) {
+        const auto parts = context.split(QLatin1Char(':'), Qt::KeepEmptyParts);
+        if (parts.size() >= 3) {
+            return {Scope::Contextual, parts.at(1), parts.mid(2).join(QLatin1Char(':'))};
+        }
+
+        return {};
+    }
+
+    return {Scope::Workbench, context, {}};
+}
+
+QString ToolBarManager::makeToolBarLayoutContext(const ToolbarScopeId& scopeId)
+{
+    return serializeLayoutContextId(scopeId);
+}
+
+QString ToolBarManager::makeToolBarPersistenceKey(const PersistenceId& id)
+{
+    return serializeToolBarPersistenceId(id);
+}
+
+ToolBarManager::ToolbarScopeId ToolBarManager::toolBarScopeId(const QString& persistenceKey)
+{
+    return toolBarPersistenceId(persistenceKey).toolbarScopeId();
+}
+
+ToolBarManager::ToolbarScopeId ToolBarManager::toolBarScopeId(const ToolBarItem* item)
+{
+    return toolBarScopeId(toolBarPersistenceKey(item));
+}
+
+ToolBarManager::ToolbarScopeId ToolBarManager::toolBarScopeId(const QToolBar* toolbar)
+{
+    return toolBarScopeId(toolBarPersistenceKey(toolbar));
+}
+
+QString ToolBarManager::toolBarScopeLabel(const QString& persistenceKey)
+{
+    return ::toolBarScopeLabel(toolBarScopeId(persistenceKey).scope);
+}
+
+QString ToolBarManager::toolBarScopeLabel(const ToolBarItem* item)
+{
+    return toolBarScopeLabel(toolBarPersistenceKey(item));
+}
+
+QString ToolBarManager::toolBarScopeLabel(const QToolBar* toolbar)
+{
+    return toolBarScopeLabel(toolBarPersistenceKey(toolbar));
+}
+
+ToolBarItem::Tier ToolBarManager::toolBarTier(const ToolBarItem* item)
+{
+    if (!item) {
+        return ToolBarItem::Tier::Recommended;
+    }
+
+    return item->tier();
+}
+
+ToolBarItem::Tier ToolBarManager::toolBarTier(const QToolBar* toolbar)
+{
+    if (!toolbar) {
+        return ToolBarItem::Tier::Recommended;
+    }
+
+    auto property = toolbar->property(ToolBarTierProperty);
+    if (property.isValid()) {
+        return static_cast<ToolBarItem::Tier>(property.toInt());
+    }
+
+    auto publicProperty = toolbar->property(ToolBarPublicTierProperty);
+    if (publicProperty.isValid()) {
+        return parseToolBarTier(publicProperty.toString());
+    }
+
+    auto scope = toolBarScopeId(toolbar).scope;
+    if (scope == Scope::Contextual) {
+        return ToolBarItem::Tier::Contextual;
+    }
+
+    return ToolBarItem::Tier::Recommended;
+}
+
+ToolBarItem::Tier ToolBarManager::normalizeCustomToolBarTier(ToolBarItem::Tier tier)
+{
+    switch (tier) {
+        case ToolBarItem::Tier::Recommended:
+        case ToolBarItem::Tier::Secondary:
+        case ToolBarItem::Tier::Advanced:
+            return tier;
+        case ToolBarItem::Tier::Contextual:
+            return ToolBarItem::Tier::Secondary;
+    }
+
+    return ToolBarItem::Tier::Secondary;
+}
+
+ToolBarItem::Tier ToolBarManager::customToolBarTierFromName(const QString& tierName)
+{
+    if (tierName.isEmpty()) {
+        return ToolBarItem::Tier::Secondary;
+    }
+
+    return normalizeCustomToolBarTier(parseToolBarTier(tierName));
+}
+
+ToolBarItem::Tier ToolBarManager::toolBarTierFromName(const QString& tierName)
+{
+    return parseToolBarTier(tierName);
+}
+
+QString ToolBarManager::toolBarTierName(ToolBarItem::Tier tier)
+{
+    return ::toolBarTierName(tier);
+}
+
+QString ToolBarManager::toolBarTierLabel(ToolBarItem::Tier tier)
+{
+    return ::toolBarTierLabel(tier);
+}
+
+QString ToolBarManager::toolBarTierLabel(const ToolBarItem* item)
+{
+    return toolBarTierLabel(toolBarTier(item));
+}
+
+QString ToolBarManager::toolBarTierLabel(const QToolBar* toolbar)
+{
+    return toolBarTierLabel(toolBarTier(toolbar));
+}
+
+void ToolBarManager::setToolBarPersistenceKey(QToolBar* toolbar, const QString& key)
+{
+    if (!toolbar) {
+        return;
+    }
+
+    toolbar->setProperty(ToolBarPersistenceKeyProperty, key);
+    toolbar->setProperty(ToolBarPublicPersistenceKeyProperty, key);
+    toolbar->toggleViewAction()->setProperty(ToolBarPublicPersistenceKeyProperty, key);
+}
+
+void ToolBarManager::setToolBarTier(QToolBar* toolbar, ToolBarItem::Tier tier)
+{
+    if (!toolbar) {
+        return;
+    }
+
+    toolbar->setProperty(ToolBarTierProperty, static_cast<int>(tier));
+    toolbar->setProperty(ToolBarPublicTierProperty, toolBarTierName(tier));
+    toolbar->toggleViewAction()->setProperty(ToolBarPublicTierProperty, toolBarTierName(tier));
+}
+
 void ToolBarManager::destruct()
 {
     delete _instance;
@@ -421,9 +1140,14 @@ void ToolBarManager::setupParameters()
 {
     auto& mgr = App::GetApplication().GetUserParameter();
     hGeneral = mgr.GetGroup("BaseApp/Preferences/General");
-    hStatusBar = mgr.GetGroup("BaseApp/MainWindow/StatusBar");
-    hMenuBarRight = mgr.GetGroup("BaseApp/MainWindow/MenuBarRight");
-    hMenuBarLeft = mgr.GetGroup("BaseApp/MainWindow/MenuBarLeft");
+    hMainWindow = mgr.GetGroup("BaseApp/Preferences/MainWindow");
+    hWorkbenchLayouts = mgr.GetGroup("BaseApp/MainWindow/WorkbenchLayouts");
+    hGlobalStatusBar = mgr.GetGroup("BaseApp/MainWindow/StatusBar");
+    hGlobalMenuBarRight = mgr.GetGroup("BaseApp/MainWindow/MenuBarRight");
+    hGlobalMenuBarLeft = mgr.GetGroup("BaseApp/MainWindow/MenuBarLeft");
+    hStatusBar = hGlobalStatusBar;
+    hMenuBarRight = hGlobalMenuBarRight;
+    hMenuBarLeft = hGlobalMenuBarLeft;
     hPref = mgr.GetGroup("BaseApp/MainWindow/Toolbars");
 }
 
@@ -431,8 +1155,12 @@ void ToolBarManager::setupStatusBar()
 {
     if (auto sb = getMainWindow()->statusBar()) {
         sb->installEventFilter(this);
-        statusBarAreaWidget
-            = new ToolBarAreaWidget(sb, ToolBarArea::StatusBarToolBarArea, hStatusBar, connParam);
+        statusBarAreaWidget = new ToolBarAreaWidget(
+            sb,
+            ToolBarArea::StatusBarToolBarArea,
+            hStatusBar,
+            paramHandlers.connection()
+        );
         statusBarAreaWidget->setObjectName(QStringLiteral("StatusBarArea"));
         sb->insertPermanentWidget(2, statusBarAreaWidget);
         statusBarAreaWidget->show();
@@ -447,7 +1175,7 @@ void ToolBarManager::setupMenuBar()
             mb,
             ToolBarArea::LeftMenuToolBarArea,
             hMenuBarLeft,
-            connParam,
+            paramHandlers.connection(),
             &menuBarTimer
         );
         menuBarLeftAreaWidget->setObjectName(QStringLiteral("MenuBarLeftArea"));
@@ -457,7 +1185,7 @@ void ToolBarManager::setupMenuBar()
             mb,
             ToolBarArea::RightMenuToolBarArea,
             hMenuBarRight,
-            connParam,
+            paramHandlers.connection(),
             &menuBarTimer
         );
         menuBarRightAreaWidget->setObjectName(QStringLiteral("MenuBarRightArea"));
@@ -488,24 +1216,37 @@ void ToolBarManager::setupConnection()
     };
 
     refreshParams(nullptr);
-    connParam = App::GetApplication().GetUserParameter().signalParamChanged.connect(
-        [this,
-         refreshParams](ParameterGrp* hParam, ParameterGrp::ParamType, const char* name, const char*) {
-            if (hParam == hGeneral && name) {
-                refreshParams(name);
-            }
-            if (hParam == hPref || hParam == hStatusBar || hParam == hMenuBarRight
-                || hParam == hMenuBarLeft) {
-                if (blockRestore) {
-                    blockRestore = false;
-                }
-                else {
-                    timer.start(100);
-                }
-            }
-        },
-        fastsignals::advanced_tag()
-    );
+    paramHandlers.addHandler(hGeneral, "ToolbarIconSize", [refreshParams](const ParamKey* key) {
+        refreshParams(key ? key->key : nullptr);
+    });
+    paramHandlers.addHandler(hGeneral, "StatusBarIconSize", [refreshParams](const ParamKey* key) {
+        refreshParams(key ? key->key : nullptr);
+    });
+    paramHandlers.addHandler(hGeneral, "MenuBarIconSize", [refreshParams](const ParamKey* key) {
+        refreshParams(key ? key->key : nullptr);
+    });
+    paramHandlers.addGroupHandler(hPref, [this](const ParamKey* key) {
+        onToolbarParametersChanged(key);
+    });
+    paramHandlers.addGroupHandler(hStatusBar, [this](const ParamKey* key) {
+        onToolbarParametersChanged(key);
+    });
+    paramHandlers.addGroupHandler(hMenuBarRight, [this](const ParamKey* key) {
+        onToolbarParametersChanged(key);
+    });
+    paramHandlers.addGroupHandler(hMenuBarLeft, [this](const ParamKey* key) {
+        onToolbarParametersChanged(key);
+    });
+}
+
+void ToolBarManager::onToolbarParametersChanged(const ParamKey*)
+{
+    if (blockRestore) {
+        blockRestore = false;
+    }
+    else {
+        timer.start(100);
+    }
 }
 
 void ToolBarManager::setupTimer()
@@ -546,6 +1287,407 @@ void ToolBarManager::setupMenuBarTimer()
 void Gui::ToolBarManager::setupWidgetProducers()
 {
     new WidgetProducer<Gui::ToolBar>;
+}
+
+ToolBarManager::ToolbarScopeId ToolBarManager::activeToolbarLayoutContext() const
+{
+    auto active = WorkbenchManager::instance()->active();
+    if (!active) {
+        return {};
+    }
+
+    return {Scope::Workbench, QString::fromUtf8(active->name().c_str()), {}};
+}
+
+ToolBarManager::ToolbarScopeId ToolBarManager::effectiveToolbarLayoutContext() const
+{
+    auto activeContext = activeToolbarLayoutContext();
+    if (!toolbarLayoutContextOverride.isEmpty() && !toolbarLayoutContextOverrideWorkbench.isEmpty()
+        && toolbarLayoutContextOverrideWorkbench == activeContext.workbench) {
+        return toolbarLayoutContextOverride;
+    }
+
+    return activeContext;
+}
+
+ToolBarManager::CurrentLayoutScope ToolBarManager::currentToolbarLayoutScope(
+    ToolbarScopeId* layoutContext,
+    ToolbarScopeId* activeContext
+) const
+{
+    const auto currentLayoutContext = effectiveToolbarLayoutContext();
+    if (layoutContext) {
+        *layoutContext = usableToolbarLayoutContext(currentLayoutContext);
+    }
+
+    const auto usableContext = usableToolbarLayoutContext(currentLayoutContext);
+    if (usableContext.isEmpty()) {
+        if (activeContext) {
+            *activeContext = {};
+        }
+        return CurrentLayoutScope::None;
+    }
+
+    const auto currentActiveContext = activeToolbarLayoutContext();
+    if (activeContext) {
+        *activeContext = currentActiveContext;
+    }
+
+    return usableContext.scope == Scope::Contextual ? CurrentLayoutScope::Contextual
+                                                    : CurrentLayoutScope::Workbench;
+}
+
+bool ToolBarManager::rememberToolbarLayoutByWorkbench() const
+{
+    return hMainWindow->GetBool("RememberToolbarLayoutByWorkbench", false);
+}
+
+bool ToolBarManager::hasSavedWorkbenchToolBarLayout(const ToolbarScopeId& context) const
+{
+    const auto usableContext = usableToolbarLayoutContext(context);
+    if (usableContext.isEmpty()) {
+        return false;
+    }
+
+    auto group = workbenchLayoutGroup(usableContext);
+    return group && group->GetBool("Saved", false);
+}
+
+bool ToolBarManager::toolbarBelongsToLayoutContext(
+    const QToolBar* toolbar,
+    const ToolbarScopeId& context
+) const
+{
+    const auto usableContext = usableToolbarLayoutContext(context);
+    if (!toolbar || usableContext.isEmpty()) {
+        return false;
+    }
+
+    const auto toolbarScope = toolBarScopeId(toolbar);
+    return toolbarScope == usableContext;
+}
+
+void ToolBarManager::initializeUnsavedToolbarLayoutContext(const ToolbarScopeId& context)
+{
+    const auto usableContext = usableToolbarLayoutContext(context);
+    if (!rememberToolbarLayoutByWorkbench() || usableContext.isEmpty()
+        || hasSavedWorkbenchToolBarLayout(usableContext)) {
+        return;
+    }
+
+    Base::ConnectionBlocker block(paramHandlers.connection());
+    const QList<ToolBar*> toolbars = toolBars();
+    for (const auto& key : toolbarKeys) {
+        auto toolbar = findToolBar(toolbars, key);
+        if (!toolbar || !toolbarBelongsToLayoutContext(toolbar, usableContext)) {
+            continue;
+        }
+
+        const auto toolbarKey = toolBarPersistenceKey(toolbar);
+        if (toolbarKey.isEmpty()) {
+            continue;
+        }
+
+        hPref->SetBool(toolbarKey.toUtf8().constData(), recommendedToolBarVisibility(toolbar));
+    }
+}
+
+ParameterGrp::handle ToolBarManager::workbenchLayoutGroup(const ToolbarScopeId& context) const
+{
+    const auto usableContext = usableToolbarLayoutContext(context);
+    if (!rememberToolbarLayoutByWorkbench() || usableContext.isEmpty()) {
+        return {};
+    }
+
+    const auto contextKey = makeToolBarLayoutContext(usableContext);
+    return hWorkbenchLayouts->GetGroup(contextKey.toUtf8().constData());
+}
+
+void ToolBarManager::updateLayoutParameters(const ToolbarScopeId& context)
+{
+    auto workbenchGroup = workbenchLayoutGroup(context);
+
+    if (workbenchGroup) {
+        hStatusBar = workbenchGroup->GetGroup("StatusBar");
+        hMenuBarLeft = workbenchGroup->GetGroup("MenuBarLeft");
+        hMenuBarRight = workbenchGroup->GetGroup("MenuBarRight");
+    }
+    else {
+        hStatusBar = hGlobalStatusBar;
+        hMenuBarLeft = hGlobalMenuBarLeft;
+        hMenuBarRight = hGlobalMenuBarRight;
+    }
+
+    if (statusBarAreaWidget) {
+        statusBarAreaWidget->setParameters(hStatusBar);
+    }
+    if (menuBarLeftAreaWidget) {
+        menuBarLeftAreaWidget->setParameters(hMenuBarLeft);
+    }
+    if (menuBarRightAreaWidget) {
+        menuBarRightAreaWidget->setParameters(hMenuBarRight);
+    }
+}
+
+ParameterGrp::handle ToolBarManager::toolbarAreaRestoreParameters(
+    const ParameterGrp::handle& current,
+    const ParameterGrp::handle& fallback
+) const
+{
+    if (!rememberToolbarLayoutByWorkbench() || current == fallback) {
+        return current;
+    }
+
+    if (!current->GetIntMap().empty() || !current->GetBoolMap().empty()) {
+        return current;
+    }
+
+    return fallback;
+}
+
+void ToolBarManager::saveWorkbenchToolBarLayout(const ToolbarScopeId& context) const
+{
+    auto group = workbenchLayoutGroup(context);
+    if (!group) {
+        return;
+    }
+
+    struct ToolBarPosition
+    {
+        int primary;
+        int secondary;
+        bool toolbarBreak;
+        PersistenceId id;
+    };
+
+    QList<ToolBarPosition> top;
+    QList<ToolBarPosition> left;
+    QList<ToolBarPosition> right;
+    QList<ToolBarPosition> bottom;
+
+    for (auto toolbar : toolBars()) {
+        auto key = toolBarPersistenceKey(toolbar);
+        if (key.isEmpty() || toolbar->isFloating() || toolbar->parentWidget() != getMainWindow()) {
+            continue;
+        }
+
+        QRect geometry = toolbar->geometry();
+        bool toolbarBreak = getMainWindow()->toolBarBreak(toolbar);
+        switch (getMainWindow()->toolBarArea(toolbar)) {
+            case Qt::TopToolBarArea:
+                top.push_back(
+                    {geometry.y(), geometry.x(), toolbarBreak, toolBarPersistenceId(toolbar)}
+                );
+                break;
+            case Qt::LeftToolBarArea:
+                left.push_back(
+                    {geometry.x(), geometry.y(), toolbarBreak, toolBarPersistenceId(toolbar)}
+                );
+                break;
+            case Qt::RightToolBarArea:
+                right.push_back(
+                    {-geometry.x(), geometry.y(), toolbarBreak, toolBarPersistenceId(toolbar)}
+                );
+                break;
+            case Qt::BottomToolBarArea:
+                bottom.push_back(
+                    {-geometry.y(), geometry.x(), toolbarBreak, toolBarPersistenceId(toolbar)}
+                );
+                break;
+            default:
+                break;
+        }
+    }
+
+    auto save = [](QList<ToolBarPosition>& positions) {
+        std::sort(positions.begin(), positions.end(), [](const auto& lhs, const auto& rhs) {
+            return std::tie(lhs.primary, lhs.secondary) < std::tie(rhs.primary, rhs.secondary);
+        });
+
+        QList<ToolBarLayoutEntry> layout;
+        for (const auto& position : std::as_const(positions)) {
+            if (position.toolbarBreak) {
+                layout << makeToolBarLayoutEntry(QStringLiteral("Break"));
+            }
+            layout << makeToolBarLayoutEntry(position.id);
+        }
+        return layout;
+    };
+
+    writeToolBarLayoutState(
+        group,
+        {
+            .saved = true,
+            .top = save(top),
+            .left = save(left),
+            .right = save(right),
+            .bottom = save(bottom),
+        }
+    );
+}
+
+void ToolBarManager::restoreWorkbenchToolBarLayout(const ToolbarScopeId& context) const
+{
+    auto group = workbenchLayoutGroup(context);
+    const auto layoutState = readToolBarLayoutState(group);
+    if (!group || !layoutState.saved) {
+        return;
+    }
+
+    QMap<QString, ToolBar*> mainWindowToolbars;
+    QMap<QString, QString> legacyAliases;
+    QList<ToolBar*> currentToolbars = toolBars();
+    for (auto toolbar : std::as_const(currentToolbars)) {
+        auto key = toolBarPersistenceKey(toolbar);
+        if (key.isEmpty() || toolbar->isFloating() || toolbar->parentWidget() != getMainWindow()) {
+            continue;
+        }
+
+        mainWindowToolbars.insert(key, toolbar);
+        if (const auto legacyKey = legacyToolBarKey(toolbar); !legacyKey.isEmpty()) {
+            legacyAliases.insert(legacyKey, key);
+        }
+    }
+
+    if (mainWindowToolbars.isEmpty()) {
+        return;
+    }
+
+    auto top = remapLegacyLayoutEntries(layoutState.top, legacyAliases);
+    auto left = remapLegacyLayoutEntries(layoutState.left, legacyAliases);
+    auto right = remapLegacyLayoutEntries(layoutState.right, legacyAliases);
+    auto bottom = remapLegacyLayoutEntries(layoutState.bottom, legacyAliases);
+
+    QSet<QString> knownKeys;
+    auto rememberKeys = [&knownKeys](const QList<ToolBarLayoutEntry>& layout) {
+        for (const auto& entry : layout) {
+            const auto key = layoutEntryKey(entry);
+            if (key != QStringLiteral("Break")) {
+                knownKeys.insert(key);
+            }
+        }
+    };
+    rememberKeys(top);
+    rememberKeys(left);
+    rememberKeys(right);
+    rememberKeys(bottom);
+
+    auto appendMissing = [&mainWindowToolbars,
+                          &knownKeys,
+                          this](QList<ToolBarLayoutEntry>& layout, Qt::ToolBarArea area) {
+        for (auto toolbar : toolBars()) {
+            auto key = toolBarPersistenceKey(toolbar);
+            if (!mainWindowToolbars.contains(key) || knownKeys.contains(key)) {
+                continue;
+            }
+            if (getMainWindow()->toolBarArea(toolbar) == area) {
+                layout << makeToolBarLayoutEntry(toolBarPersistenceId(toolbar));
+                knownKeys.insert(key);
+            }
+        }
+    };
+    appendMissing(top, Qt::TopToolBarArea);
+    appendMissing(left, Qt::LeftToolBarArea);
+    appendMissing(right, Qt::RightToolBarArea);
+    appendMissing(bottom, Qt::BottomToolBarArea);
+
+    auto restore = [&mainWindowToolbars,
+                    this](const QList<ToolBarLayoutEntry>& layout, Qt::ToolBarArea area) {
+        for (const auto& entry : layout) {
+            const auto key = layoutEntryKey(entry);
+            if (key == QStringLiteral("Break")) {
+                getMainWindow()->addToolBarBreak(area);
+                continue;
+            }
+
+            auto toolbar = mainWindowToolbars.value(key);
+            if (!toolbar) {
+                continue;
+            }
+
+            moveToolBarPreservingVisibility(getMainWindow(), toolbar, area);
+        }
+    };
+
+    restore(top, Qt::TopToolBarArea);
+    restore(left, Qt::LeftToolBarArea);
+    restore(right, Qt::RightToolBarArea);
+    restore(bottom, Qt::BottomToolBarArea);
+}
+
+void ToolBarManager::resetMainWindowToolBarLayout() const
+{
+    QList<ToolBar*> toolbars = toolBars();
+    for (const auto& key : toolbarKeys) {
+        auto toolbar = findToolBar(toolbars, key);
+        if (!toolbar) {
+            continue;
+        }
+
+        auto parent = toolbar->parentWidget();
+        if (parent == statusBarAreaWidget || parent == menuBarLeftAreaWidget
+            || parent == menuBarRightAreaWidget) {
+            continue;
+        }
+
+        bool visible = toolbar->isVisible();
+        getMainWindow()->removeToolBarBreak(toolbar);
+        getMainWindow()->removeToolBar(toolbar);
+        toolbar->setOrientation(Qt::Horizontal);
+        getMainWindow()->addToolBar(Qt::TopToolBarArea, toolbar);
+        toolbar->setVisible(visible);
+    }
+}
+
+bool ToolBarManager::recommendedToolBarVisibility(const QToolBar* toolbar) const
+{
+    switch (toolBarTier(toolbar)) {
+        case ToolBarItem::Tier::Recommended:
+        case ToolBarItem::Tier::Contextual:
+            return true;
+        case ToolBarItem::Tier::Secondary:
+        case ToolBarItem::Tier::Advanced:
+            return false;
+    }
+
+    return true;
+}
+
+void ToolBarManager::applyRecommendedToolBarPreferences()
+{
+    Base::ConnectionBlocker block(paramHandlers.connection());
+    QList<ToolBar*> toolbars = toolBars();
+    for (const auto& key : toolbarKeys) {
+        auto toolbar = findToolBar(toolbars, key);
+        if (!toolbar) {
+            continue;
+        }
+
+        const auto toolbarKey = toolBarPersistenceKey(toolbar);
+        if (toolbarKey.isEmpty()) {
+            continue;
+        }
+
+        hPref->SetBool(toolbarKey.toUtf8().constData(), recommendedToolBarVisibility(toolbar));
+    }
+}
+
+void ToolBarManager::applyRecommendedToolBarVisibility()
+{
+    QList<ToolBar*> toolbars = toolBars();
+    for (const auto& key : toolbarKeys) {
+        auto toolbar = findToolBar(toolbars, key);
+        if (!toolbar) {
+            continue;
+        }
+
+        auto action = toolbar->toggleViewAction();
+        if ((!action || !action->isVisible()) && !toolbar->isVisible()) {
+            continue;
+        }
+
+        toolbar->setVisible(recommendedToolBarVisibility(toolbar));
+    }
 }
 
 ToolBarArea ToolBarManager::toolBarArea(QWidget* widget) const
@@ -677,7 +1819,8 @@ void ToolBarManager::setup(ToolBarItem* toolBarItems)
     QPointer<QWidget> actionWidget = createActionWidget();
 
     saveState();
-    this->toolbarNames.clear();
+    updateLayoutParameters(effectiveToolbarLayoutContext());
+    this->toolbarKeys.clear();
 
     int max_width = getMainWindow()->width();
     int top_width = 0;
@@ -693,30 +1836,33 @@ void ToolBarManager::setup(ToolBarItem* toolBarItems)
     QList<ToolBar*> toolbars = toolBars();
 
     for (ToolBarItem* it : items) {
-        // search for the toolbar
         QString name = QString::fromUtf8(it->command().c_str());
-        this->toolbarNames << name;
-        ToolBar* toolbar = findToolBar(toolbars, name);
-        std::string toolbarName = it->command();
+        QString key = toolBarPersistenceKey(it);
+        this->toolbarKeys << key;
+        ToolBar* toolbar = findToolBar(toolbars, key);
         bool toolbar_added = false;
 
         if (!toolbar) {
             toolbar = new ToolBar(getMainWindow());
-            toolbar->setWindowTitle(QApplication::translate("Workbench", toolbarName.c_str()));
+            toolbar->setWindowTitle(QApplication::translate("Workbench", it->command().c_str()));
             toolbar->setObjectName(name);
+            setToolBarPersistenceKey(toolbar, key);
+            setToolBarTier(toolbar, toolBarTier(it));
 
             getMainWindow()->addToolBar(toolbar);
             setToolBarIconSize(toolbar);
 
             if (nameAsToolTip) {
                 auto tooltip = QChar::fromLatin1('[')
-                    + QApplication::translate("Workbench", toolbarName.c_str())
+                    + QApplication::translate("Workbench", it->command().c_str())
                     + QChar::fromLatin1(']');
                 toolbar->setToolTip(tooltip);
             }
             toolbar_added = true;
         }
         else {
+            setToolBarPersistenceKey(toolbar, key);
+            setToolBarTier(toolbar, toolBarTier(it));
             int index = toolbars.indexOf(toolbar);
             toolbars.removeAt(index);
         }
@@ -730,7 +1876,8 @@ void ToolBarManager::setup(ToolBarItem* toolBarItems)
         if (it->visibilityPolicy != ToolBarItem::DefaultVisibility::Unavailable) {
             bool defaultvisibility = it->visibilityPolicy == ToolBarItem::DefaultVisibility::Visible;
 
-            visible = hPref->GetBool(toolbarName.c_str(), defaultvisibility);
+            QByteArray toolbarKey = key.toUtf8();
+            visible = hPref->GetBool(toolbarKey.constData(), defaultvisibility);
 
             // Enable automatic handling of visibility via, for example, (contextual) menu
             toolbar->toggleViewAction()->setVisible(true);
@@ -802,6 +1949,8 @@ void ToolBarManager::setup(ToolBarItem* item, QToolBar* toolbar) const
     CommandManager& mgr = Application::Instance->commandManager();
     QList<ToolBarItem*> items = item->getItems();
     QList<QAction*> actions = toolbar->actions();
+    QList<QAction*> orderedActions;
+    orderedActions.reserve(items.size());
     for (ToolBarItem* it : items) {
         // search for the action item
         QAction* action = findAction(actions, QString::fromLatin1(it->command().c_str()));
@@ -822,17 +1971,30 @@ void ToolBarManager::setup(ToolBarItem* item, QToolBar* toolbar) const
             }
         }
         else {
-            // Note: For toolbars we do not remove and re-add the actions
-            // because this causes flicker effects. So, it could happen that the order of
-            // buttons doesn't match with the order of commands in the workbench.
             int index = actions.indexOf(action);
             actions.removeAt(index);
+        }
+
+        if (action) {
+            orderedActions.push_back(action);
         }
     }
 
     // remove all tool buttons which we don't need for the moment
     for (QAction* it : std::as_const(actions)) {
         toolbar->removeAction(it);
+    }
+
+    if (toolbar->actions() != orderedActions) {
+        // Reinsert in one batch so reused toolbars match the workbench definition again.
+        toolbar->setUpdatesEnabled(false);
+        for (QAction* action : std::as_const(orderedActions)) {
+            toolbar->removeAction(action);
+        }
+        for (QAction* action : std::as_const(orderedActions)) {
+            toolbar->addAction(action);
+        }
+        toolbar->setUpdatesEnabled(true);
     }
 }
 
@@ -843,13 +2005,15 @@ void ToolBarManager::onTimer()
 
 void ToolBarManager::saveState() const
 {
+    saveWorkbenchToolBarLayout(toolbarLayoutContext);
+
     auto ignoreSave = [](QAction* action) {
         // Only save state for toolbars whose toggle action is user-visible.
         return !action->isVisible();
     };
 
     QList<ToolBar*> toolbars = toolBars();
-    for (const QString& it : toolbarNames) {
+    for (const QString& it : toolbarKeys) {
         ToolBar* toolbar = findToolBar(toolbars, it);
 
         if (toolbar) {
@@ -857,38 +2021,72 @@ void ToolBarManager::saveState() const
                 continue;
             }
 
-            QByteArray toolbarName = toolbar->objectName().toUtf8();
-            hPref->SetBool(toolbarName.constData(), toolbar->isVisible());
+            QByteArray toolbarKey = toolBarPersistenceKey(toolbar).toUtf8();
+            hPref->SetBool(toolbarKey.constData(), toolbar->isVisible());
         }
     }
 }
 
-void ToolBarManager::restoreState() const
+void ToolBarManager::restoreState()
 {
+    const auto previousLayoutContext = toolbarLayoutContext;
+    const auto layoutContext = effectiveToolbarLayoutContext();
+    updateLayoutParameters(layoutContext);
+    initializeUnsavedToolbarLayoutContext(layoutContext);
+    const auto statusBarParams = toolbarAreaRestoreParameters(hStatusBar, hGlobalStatusBar);
+    const auto menuBarLeftParams = toolbarAreaRestoreParameters(hMenuBarLeft, hGlobalMenuBarLeft);
+    const auto menuBarRightParams = toolbarAreaRestoreParameters(hMenuBarRight, hGlobalMenuBarRight);
+    const auto visibilityValues = toLookup<bool>(hPref, [](const auto& group) {
+        return group->GetBoolMap();
+    });
+    const auto statusBarValues = toLookup<int>(hStatusBar, [](const auto& group) {
+        return group->GetIntMap();
+    });
+    const auto statusBarFallbackValues = hStatusBar == hGlobalStatusBar
+        ? QMap<QString, int>()
+        : toLookup<int>(hGlobalStatusBar, [](const auto& group) { return group->GetIntMap(); });
+    const auto menuBarLeftValues = toLookup<int>(hMenuBarLeft, [](const auto& group) {
+        return group->GetIntMap();
+    });
+    const auto menuBarLeftFallbackValues = hMenuBarLeft == hGlobalMenuBarLeft
+        ? QMap<QString, int>()
+        : toLookup<int>(hGlobalMenuBarLeft, [](const auto& group) { return group->GetIntMap(); });
+    const auto menuBarRightValues = toLookup<int>(hMenuBarRight, [](const auto& group) {
+        return group->GetIntMap();
+    });
+    const auto menuBarRightFallbackValues = hMenuBarRight == hGlobalMenuBarRight
+        ? QMap<QString, int>()
+        : toLookup<int>(hGlobalMenuBarRight, [](const auto& group) { return group->GetIntMap(); });
+
     std::map<int, QToolBar*> sbToolBars;
     std::map<int, QToolBar*> mbRightToolBars;
     std::map<int, QToolBar*> mbLeftToolBars;
     QList<ToolBar*> toolbars = toolBars();
-    for (const QString& it : toolbarNames) {
+    for (const QString& it : toolbarKeys) {
         QToolBar* toolbar = findToolBar(toolbars, it);
         if (toolbar) {
-            QByteArray toolbarName = toolbar->objectName().toUtf8();
             if (getToolbarPolicy(toolbar) != ToolBarItem::DefaultVisibility::Unavailable) {
-                toolbar->setVisible(hPref->GetBool(toolbarName.constData(), toolbar->isVisible()));
+                bool visible = toolbar->isVisible();
+                if (lookupToolBarValue(visibilityValues, {}, toolbar, &visible)) {
+                    toolbar->setVisible(visible);
+                }
             }
 
-            int idx = hStatusBar->GetInt(toolbarName, -1);
-            if (idx >= 0) {
+            int idx = -1;
+            if (lookupToolBarValue(statusBarValues, statusBarFallbackValues, toolbar, &idx)
+                && idx >= 0) {
                 sbToolBars[idx] = toolbar;
                 continue;
             }
-            idx = hMenuBarLeft->GetInt(toolbarName, -1);
-            if (idx >= 0) {
+            idx = -1;
+            if (lookupToolBarValue(menuBarLeftValues, menuBarLeftFallbackValues, toolbar, &idx)
+                && idx >= 0) {
                 mbLeftToolBars[idx] = toolbar;
                 continue;
             }
-            idx = hMenuBarRight->GetInt(toolbarName, -1);
-            if (idx >= 0) {
+            idx = -1;
+            if (lookupToolBarValue(menuBarRightValues, menuBarRightFallbackValues, toolbar, &idx)
+                && idx >= 0) {
                 mbRightToolBars[idx] = toolbar;
                 continue;
             }
@@ -900,9 +2098,16 @@ void ToolBarManager::restoreState() const
 
     setMovable(!areToolBarsLocked());
 
-    statusBarAreaWidget->restoreState(sbToolBars);
-    menuBarRightAreaWidget->restoreState(mbRightToolBars);
-    menuBarLeftAreaWidget->restoreState(mbLeftToolBars);
+    restoreWorkbenchToolBarLayout(layoutContext);
+    statusBarAreaWidget->restoreState(sbToolBars, statusBarParams);
+    menuBarRightAreaWidget->restoreState(mbRightToolBars, menuBarRightParams);
+    menuBarLeftAreaWidget->restoreState(mbLeftToolBars, menuBarLeftParams);
+
+    toolbarLayoutContext = layoutContext;
+    if (previousLayoutContext != layoutContext) {
+        Q_EMIT toolbarLayoutContextChanged();
+    }
+    Q_EMIT toolbarLayoutRestored(makeToolBarLayoutContext(layoutContext));
 }
 
 bool ToolBarManager::addToolBarToArea(QObject* source, QMouseEvent* ev)
@@ -1055,22 +2260,37 @@ bool ToolBarManager::showContextMenu(QObject* source)
         return false;
     }
 
-    auto addMenuVisibleItem = [&](QToolBar* toolbar, int, ToolBarAreaWidget*) {
-        auto action = toolbar->toggleViewAction();
-        if ((action->isVisible() || toolbar->isVisible()) && action->text().size()) {
-            action->setVisible(true);
-            menu.addAction(action);
-        }
-    };
-
     if (layout) {
         addToMenu(layout, area, &menu);
     }
 
-    area->foreachToolBar(addMenuVisibleItem);
+    QList<QToolBar*> toolbars;
+    area->foreachToolBar([&toolbars](QToolBar* toolbar, int, ToolBarAreaWidget*) {
+        toolbars.push_back(toolbar);
+    });
+
+    if (!toolbars.isEmpty() && !menu.isEmpty()) {
+        menu.addSeparator();
+    }
+    addToolBarActionsByScope(&menu, toolbars);
+    addCurrentToolbarLayoutActions(&menu);
 
     menu.exec(QCursor::pos());
     return true;
+}
+void ToolBarManager::populateToolBarMenu(QMenu* menu)
+{
+    if (!menu) {
+        return;
+    }
+
+    QList<QToolBar*> allToolBars;
+    for (auto toolbar : toolBars()) {
+        allToolBars.push_back(toolbar);
+    }
+
+    addToolBarActionsByScope(menu, allToolBars);
+    addCurrentToolbarLayoutActions(menu);
 }
 
 QLayout* ToolBarManager::findLayoutOfObject(QObject* source, QWidget* area) const
@@ -1135,11 +2355,124 @@ void ToolBarManager::addToMenu(QLayout* layout, QWidget* area, QMenu* menu)
 
 void ToolBarManager::onToggleStatusBarWidget(QWidget* widget, bool visible)
 {
-    Base::ConnectionBlocker block(connParam);
+    Base::ConnectionBlocker block(paramHandlers.connection());
     widget->setVisible(visible);
     hStatusBar->SetBool(widget->objectName().toUtf8().constData(), widget->isVisible());
 }
 
+void ToolBarManager::addToolBarActionsByScope(QMenu* menu, const QList<QToolBar*>& toolbars) const
+{
+    if (!menu) {
+        return;
+    }
+
+    QList<QAction*> sharedActions;
+    QList<QAction*> workbenchActions;
+    QList<QAction*> contextualActions;
+    QList<QAction*> legacyActions;
+    const auto toggleLabel = QApplication::translate("MainWindow", "Toggles this toolbar");
+    const auto tierLabelPrefix = QApplication::translate("MainWindow", "Tier: %1");
+
+    for (auto toolbar : toolbars) {
+        if (!toolbar) {
+            continue;
+        }
+
+        auto action = toolbar->toggleViewAction();
+        if ((!action->isVisible() && !toolbar->isVisible()) || action->text().isEmpty()) {
+            continue;
+        }
+
+        auto* menuAction = new QAction(action->icon(), decoratedToolBarActionText(toolbar), menu);
+        menuAction->setCheckable(true);
+        menuAction->setChecked(toolbar->isVisible());
+        menuAction->setEnabled(action->isEnabled());
+
+        const auto tierLabel = toolBarTierLabel(toolbar);
+        const auto toolTip = tierLabel.isEmpty()
+            ? toggleLabel
+            : QStringLiteral("%1. %2").arg(toggleLabel, tierLabelPrefix.arg(tierLabel));
+        menuAction->setToolTip(toolTip);
+        menuAction->setStatusTip(toolTip);
+        menuAction->setWhatsThis(toolTip);
+        QObject::connect(menuAction, &QAction::triggered, action, &QAction::trigger);
+
+        switch (toolBarScopeId(toolbar).scope) {
+            case Scope::Shared:
+                sharedActions.push_back(menuAction);
+                break;
+            case Scope::Workbench:
+                workbenchActions.push_back(menuAction);
+                break;
+            case Scope::Contextual:
+                contextualActions.push_back(menuAction);
+                break;
+            case Scope::Legacy:
+                legacyActions.push_back(menuAction);
+                break;
+        }
+    }
+
+    bool hasSection = false;
+    auto addToolbarSection = [&](const QString& title, const QList<QAction*>& actions) {
+        if (actions.isEmpty()) {
+            return;
+        }
+
+        if (hasSection) {
+            menu->addSeparator();
+        }
+
+        menu->addSection(title);
+        for (auto action : actions) {
+            menu->addAction(action);
+        }
+        hasSection = true;
+    };
+
+    addToolbarSection(QApplication::translate("MainWindow", "Shared Toolbars"), sharedActions);
+    addToolbarSection(QApplication::translate("MainWindow", "Workbench Toolbars"), workbenchActions);
+    addToolbarSection(QApplication::translate("MainWindow", "Contextual Toolbars"), contextualActions);
+    addToolbarSection(QApplication::translate("MainWindow", "Other Toolbars"), legacyActions);
+}
+
+void ToolBarManager::addCurrentToolbarLayoutActions(QMenu* menu)
+{
+    if (!menu) {
+        return;
+    }
+
+    const auto showRecommendedOnlyLabel = currentShowRecommendedOnlyLabel();
+    const auto resetLabel = currentToolbarLayoutResetLabel();
+    const auto recommendedResetLabel = currentRecommendedToolbarLayoutResetLabel();
+    if (showRecommendedOnlyLabel.isEmpty() && resetLabel.isEmpty()
+        && recommendedResetLabel.isEmpty()) {
+        return;
+    }
+
+    if (!menu->isEmpty()) {
+        menu->addSeparator();
+    }
+
+    if (!showRecommendedOnlyLabel.isEmpty()) {
+        auto showRecommendedOnlyAction = menu->addAction(showRecommendedOnlyLabel);
+        QObject::connect(showRecommendedOnlyAction, &QAction::triggered, [this] {
+            showRecommendedToolBarsOnly();
+        });
+    }
+
+    if (!resetLabel.isEmpty()) {
+        auto resetAction = menu->addAction(resetLabel);
+        QObject::connect(resetAction, &QAction::triggered, [this] { resetCurrentToolbarLayout(); });
+    }
+
+    if (!recommendedResetLabel.isEmpty()) {
+        auto recommendedResetAction = menu->addAction(recommendedResetLabel);
+        QObject::connect(recommendedResetAction, &QAction::triggered, [this] {
+            resetCurrentToolbarLayoutToRecommended();
+        });
+    }
+}
 bool ToolBarManager::eventFilter(QObject* source, QEvent* ev)
 {
     bool res = false;
@@ -1186,6 +2519,163 @@ void ToolBarManager::retranslate() const
     }
 }
 
+QString ToolBarManager::currentToolbarLayoutResetLabel() const
+{
+    if (!rememberToolbarLayoutByWorkbench()) {
+        return {};
+    }
+
+    switch (currentToolbarLayoutScope()) {
+        case CurrentLayoutScope::Contextual:
+            return QApplication::translate("MainWindow", "Reset Current Contextual Layout");
+        case CurrentLayoutScope::Workbench:
+            return QApplication::translate("MainWindow", "Reset Current Workbench Layout");
+        case CurrentLayoutScope::None:
+            return {};
+    }
+
+    return {};
+}
+
+QString ToolBarManager::currentRecommendedToolbarLayoutResetLabel() const
+{
+    if (!rememberToolbarLayoutByWorkbench()) {
+        return {};
+    }
+
+    switch (currentToolbarLayoutScope()) {
+        case CurrentLayoutScope::Contextual:
+            return QApplication::translate("MainWindow", "Reset To Recommended Contextual Layout");
+        case CurrentLayoutScope::Workbench:
+            return QApplication::translate("MainWindow", "Reset To Recommended Workbench Layout");
+        case CurrentLayoutScope::None:
+            return {};
+    }
+
+    return {};
+}
+
+QString ToolBarManager::currentShowRecommendedOnlyLabel() const
+{
+    if (currentToolbarLayoutScope() == CurrentLayoutScope::None) {
+        return {};
+    }
+
+    return QApplication::translate("MainWindow", "Show Recommended Only");
+}
+
+QString ToolBarManager::currentToolbarLayoutScopeLabel() const
+{
+    switch (currentToolbarLayoutScope()) {
+        case CurrentLayoutScope::Contextual:
+            return QApplication::translate("MainWindow", "Layout scope: Current contextual mode");
+        case CurrentLayoutScope::Workbench:
+            return QApplication::translate("MainWindow", "Layout scope: Current workbench");
+        case CurrentLayoutScope::None:
+            return {};
+    }
+
+    return {};
+}
+
+void ToolBarManager::resetCurrentToolbarLayout()
+{
+    ToolbarScopeId layoutContext;
+    ToolbarScopeId activeContext;
+    const auto scope = currentToolbarLayoutScope(&layoutContext, &activeContext);
+    if (scope == CurrentLayoutScope::None || !rememberToolbarLayoutByWorkbench()) {
+        return;
+    }
+
+    const auto layoutContextKey = makeToolBarLayoutContext(layoutContext);
+    if (hWorkbenchLayouts->HasGroup(layoutContextKey.toUtf8().constData())) {
+        hWorkbenchLayouts->RemoveGrp(layoutContextKey.toUtf8().constData());
+    }
+
+    const bool hasWorkbenchFallback = scope == CurrentLayoutScope::Contextual
+        && hasSavedWorkbenchToolBarLayout(activeContext);
+
+    if (hasWorkbenchFallback) {
+        restoreWorkbenchToolBarLayout(activeContext);
+    }
+    else {
+        resetMainWindowToolBarLayout();
+    }
+
+    restoreState();
+}
+
+void ToolBarManager::resetCurrentToolbarLayoutToRecommended()
+{
+    if (currentRecommendedToolbarLayoutResetLabel().isEmpty()) {
+        return;
+    }
+
+    applyRecommendedToolBarPreferences();
+    resetCurrentToolbarLayout();
+    applyRecommendedToolBarVisibility();
+}
+
+void ToolBarManager::showRecommendedToolBarsOnly()
+{
+    if (currentShowRecommendedOnlyLabel().isEmpty()) {
+        return;
+    }
+
+    applyRecommendedToolBarPreferences();
+    applyRecommendedToolBarVisibility();
+}
+
+void ToolBarManager::setToolbarLayoutContextOverride(const QString& workbench, const QString& context)
+{
+    setToolbarLayoutContextOverride(workbench, layoutContextId(context));
+}
+
+void ToolBarManager::setToolbarLayoutContextOverride(
+    const QString& workbench,
+    const ToolbarScopeId& context
+)
+{
+    const auto usableContext = usableToolbarLayoutContext(context);
+
+    if (toolbarLayoutContextOverrideWorkbench == workbench
+        && toolbarLayoutContextOverride == usableContext
+        && effectiveToolbarLayoutContext() == usableContext) {
+        return;
+    }
+
+    bool affectsCurrentLayout = activeToolbarLayoutContext().workbench == workbench;
+    if (affectsCurrentLayout) {
+        saveState();
+    }
+
+    toolbarLayoutContextOverrideWorkbench = workbench;
+    toolbarLayoutContextOverride = usableContext;
+
+    if (affectsCurrentLayout) {
+        restoreState();
+    }
+}
+
+void ToolBarManager::clearToolbarLayoutContextOverride(const QString& workbench)
+{
+    if (toolbarLayoutContextOverrideWorkbench != workbench) {
+        return;
+    }
+
+    bool affectsCurrentLayout = activeToolbarLayoutContext().workbench == workbench;
+    if (affectsCurrentLayout) {
+        saveState();
+    }
+
+    toolbarLayoutContextOverrideWorkbench.clear();
+    toolbarLayoutContextOverride = {};
+
+    if (affectsCurrentLayout) {
+        restoreState();
+    }
+}
+
 bool Gui::ToolBarManager::areToolBarsLocked() const
 {
     return hGeneral->GetBool("LockToolBars", false);
@@ -1209,7 +2699,7 @@ void Gui::ToolBarManager::setMovable(bool movable) const
 ToolBar* ToolBarManager::findToolBar(const QList<ToolBar*>& toolbars, const QString& item) const
 {
     for (ToolBar* it : toolbars) {
-        if (it->objectName() == item) {
+        if (toolBarPersistenceKey(it) == item || it->objectName() == item) {
             return it;
         }
     }
@@ -1268,7 +2758,16 @@ void ToolBarManager::setState(const QList<QString>& names, State state)
 
 void ToolBarManager::setState(const QString& name, State state)
 {
-    auto visibility = [this, name](bool defaultvalue) {
+    QToolBar* tb = findToolBar(toolBars(), name);
+    const auto visibilityValues = toLookup<bool>(hPref, [](const auto& group) {
+        return group->GetBoolMap();
+    });
+    auto visibility = [this, name, tb, &visibilityValues](bool defaultvalue) {
+        bool value = defaultvalue;
+        if (tb && lookupToolBarValue(visibilityValues, {}, tb, &value)) {
+            return value;
+        }
+
         return hPref->GetBool(name.toStdString().c_str(), defaultvalue);
     };
 
@@ -1292,7 +2791,6 @@ void ToolBarManager::setState(const QString& name, State state)
         }
     };
 
-    QToolBar* tb = findToolBar(toolBars(), name);
     if (tb) {
 
         auto policy = getToolbarPolicy(tb);
@@ -1311,7 +2809,7 @@ void ToolBarManager::setState(const QString& name, State state)
         else if (state == State::ForceAvailable) {
             tb->toggleViewAction()->setVisible(true);
 
-            // Unavailable policy defaults to a Visible toolbars when made available
+            // Unavailable policy defaults to Visible when made available.
             auto show = visibility(
                 policy == ToolBarItem::DefaultVisibility::Visible
                 || policy == ToolBarItem::DefaultVisibility::Unavailable
@@ -1333,6 +2831,18 @@ void ToolBarManager::setState(const QString& name, State state)
             saveVisibility(show, policy);
         }
     }
+}
+
+void ToolBarManager::setState(const QList<PersistenceId>& ids, State state)
+{
+    for (const auto& id : ids) {
+        setState(id, state);
+    }
+}
+
+void ToolBarManager::setState(const PersistenceId& id, State state)
+{
+    setState(makeToolBarPersistenceKey(id), state);
 }
 
 #include "moc_ToolBarManager.cpp"
