@@ -456,7 +456,9 @@ MainWindow::MainWindow(QWidget* parent, Qt::WindowFlags f)
     //: A context menu action used to show or hide the input hints in the status bar
     d->hintLabel->setWindowTitle(tr("Input Hints"));
 
-    statusBar()->addWidget(d->hintLabel);
+    // Use a permanent status bar widget so temporary command/status messages do not hide the input
+    // hints.
+    statusBar()->addPermanentWidget(d->hintLabel);
 
     // right side label
     d->rightSideLabel = new StatusBarLabel(statusBar(), "QuickMeasureEnabled");
@@ -1200,6 +1202,8 @@ bool MainWindow::event(QEvent* e)
         if (std::abs(d->currentStatusType) <= MainWindow::Wrn) {
             return true;
         }
+        showMessage(static_cast<QStatusTipEvent*>(e)->tip());
+        return true;
     }
     return QMainWindow::event(e);
 }
