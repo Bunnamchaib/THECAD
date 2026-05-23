@@ -517,6 +517,8 @@ public:
     };
 
 public:
+    using PartGui::ViewProvider2DObject::getElementPicked;
+
     /// constructor
     ViewProviderSketch();
     /// destructor
@@ -796,6 +798,11 @@ protected:
     void finishRestoring() override;
 
     bool getElementPicked(const SoPickedPoint* pp, std::string& subname) const override;
+    bool getElementPicked(
+        const SoPickedPoint* pp,
+        std::string& subname,
+        const Gui::SelectionPickContext* pickContext
+    ) const override;
     bool getDetailPath(const char* subname, SoFullPath* pPath, bool append, SoDetail*& det) const override;
 
 private:

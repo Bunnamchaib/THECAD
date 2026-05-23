@@ -109,6 +109,16 @@ bool ViewProviderPlacement::getElementPicked(const SoPickedPoint* pp, std::strin
     return Axis->getElementPicked(pp, subname);
 }
 
+bool ViewProviderPlacement::getElementPicked(
+    const SoPickedPoint* pp,
+    std::string& subname,
+    const SelectionPickContext* pickContext
+) const
+{
+    (void)pickContext;
+    return getElementPicked(pp, subname);
+}
+
 bool ViewProviderPlacement::getDetailPath(
     const char* subname,
     SoFullPath* pPath,

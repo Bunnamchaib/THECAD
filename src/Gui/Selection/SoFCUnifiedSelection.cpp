@@ -23,6 +23,8 @@
 
 #include <FCConfig.h>
 
+#include <cmath>
+
 #include <Inventor/SoFullPath.h>
 #include <Inventor/SoPickedPoint.h>
 
@@ -32,6 +34,7 @@
 #include <Inventor/actions/SoGetPrimitiveCountAction.h>
 #include <Inventor/actions/SoGLRenderAction.h>
 #include <Inventor/actions/SoHandleEventAction.h>
+#include <Inventor/actions/SoRayPickAction.h>
 #include <Inventor/actions/SoWriteAction.h>
 #include <Inventor/bundles/SoMaterialBundle.h>
 #include <Inventor/details/SoFaceDetail.h>
@@ -111,28 +114,103 @@ void printPreselectionInfo(
 
 SoFullPath* Gui::SoFCUnifiedSelection::currentHighlightPath = nullptr;
 
+namespace
+{
+
+float getCursorDistanceSquared(const SoPickedPoint* pickedPoint, const SbVec2f& cursorPosition)
+{
+    if (!pickedPoint) {
+        return std::numeric_limits<float>::infinity();
+    }
+
+    const SoNode* imageSpaceNode = nullptr;
+    if (const auto* path = pickedPoint->getPath()) {
+        imageSpaceNode = path->getHead();
+    }
+
+    SbVec3f imagePoint = pickedPoint->getObjectPoint(imageSpaceNode);
+    pickedPoint->getObjectToImage(imageSpaceNode).multVecMatrix(imagePoint, imagePoint);
+    imagePoint[0] = 0.5F * imagePoint[0] + 0.5F;
+    imagePoint[1] = 0.5F * imagePoint[1] + 0.5F;
+
+    const auto dx = imagePoint[0] - cursorPosition[0];
+    const auto dy = imagePoint[1] - cursorPosition[1];
+    return dx * dx + dy * dy;
+}
+
+struct PickContext
+{
+    SelectionPickContext selectionPickContext;
+    std::optional<SbVec2f> normalizedCursorPosition;
+    std::optional<SbVec2s> eventPosition;
+
+    const SbVec2f* cursorPosition() const
+    {
+        return selectionPickContext.cursorPosition;
+    }
+
+    const SelectionPickContext* pickContext() const
+    {
+        return &selectionPickContext;
+    }
+};
+
+// Normal and expanded single-pick paths share the same gate and cursor context.
+PickContext getPickContext(const Gui::Document* document, SoHandleEventAction* action)
+{
+    PickContext context;
+    if (document) {
+        context.selectionPickContext.gate = Selection().getSelectionGate(document->getDocument());
+    }
+    if (action) {
+        context.selectionPickContext.sceneRoot = action->getCurPath()
+            ? action->getCurPath()->getHead()
+            : nullptr;
+        context.selectionPickContext.viewportRegion = &action->getViewportRegion();
+        context.selectionPickContext.pickRadius = action->getPickRadius();
+    }
+    if (action && action->getEvent()) {
+        context.normalizedCursorPosition = action->getEvent()->getNormalizedPosition(
+            action->getViewportRegion()
+        );
+        context.selectionPickContext.cursorPosition = &*context.normalizedCursorPosition;
+        context.eventPosition = action->getEvent()->getPosition();
+        context.selectionPickContext.eventPosition = &*context.eventPosition;
+    }
+    return context;
+}
+
+}  // namespace
+
 namespace Gui::SelectionPickPolicy
 {
 
-bool canFinalizeSinglePick(const std::vector<Candidate>& picked)
+namespace
 {
-    bool foundSelectionGate = false;
-    for (const auto& info : picked) {
-        if (!info.hasGate) {
-            continue;
-        }
 
-        foundSelectionGate = true;
-        if (info.passesGate) {
-            return true;
-        }
+constexpr float fallbackDistanceSquaredEpsilon = 1.0e-6F;
+
+bool chooseHigherPriorityPick(const Candidate& candidate, const Candidate& current)
+{
+    if (candidate.priority != current.priority) {
+        return candidate.priority > current.priority;
     }
-
-    // Preserve the existing first-object behavior unless an active gate rejected every pick so far.
-    return !foundSelectionGate;
+    if (candidate.isAnnotation != current.isAnnotation) {
+        return candidate.isAnnotation && !current.isAnnotation;
+    }
+    return false;
 }
 
-std::size_t choosePreferredPick(const std::vector<Candidate>& picked)
+bool areFallbackDistancesEquivalent(float lhs, float rhs)
+{
+    if (std::isinf(lhs) || std::isinf(rhs)) {
+        return lhs == rhs;
+    }
+
+    return std::fabs(lhs - rhs) <= fallbackDistanceSquaredEpsilon;
+}
+
+std::size_t choosePrimaryPreferredPick(const std::vector<Candidate>& picked)
 {
     if (picked.empty()) {
         return 0;
@@ -164,12 +242,76 @@ std::size_t choosePreferredPick(const std::vector<Candidate>& picked)
         }
     }
 
+    return preferred;
+}
+
+}  // namespace
+
+bool canFinalizeSinglePick(const std::vector<Candidate>& picked)
+{
+    return !shouldExpandPickRadius(picked);
+}
+
+bool shouldExpandPickRadius(const std::vector<Candidate>& picked)
+{
+    bool foundSelectionGate = false;
+    for (const auto& info : picked) {
+        if (info.passesGate) {
+            return false;
+        }
+        if (!info.hasGate) {
+            continue;
+        }
+
+        foundSelectionGate = true;
+    }
+
+    return foundSelectionGate;
+}
+
+std::optional<std::size_t> chooseAllowedFallbackPick(const std::vector<Candidate>& picked)
+{
+    std::optional<std::size_t> preferred;
+    for (std::size_t i = 0; i < picked.size(); ++i) {
+        const auto& info = picked[i];
+        if (!info.passesGate) {
+            continue;
+        }
+
+        if (!preferred.has_value()) {
+            preferred = i;
+            continue;
+        }
+
+        const auto& current = picked[*preferred];
+        if (info.cursorDistanceSquared + fallbackDistanceSquaredEpsilon
+            < current.cursorDistanceSquared) {
+            preferred = i;
+            continue;
+        }
+        if (current.cursorDistanceSquared + fallbackDistanceSquaredEpsilon
+            < info.cursorDistanceSquared) {
+            continue;
+        }
+        if (areFallbackDistancesEquivalent(info.cursorDistanceSquared, current.cursorDistanceSquared)
+            && chooseHigherPriorityPick(info, current)) {
+            preferred = i;
+        }
+    }
+
+    return preferred;
+}
+
+std::size_t choosePreferredPick(const std::vector<Candidate>& picked)
+{
+    if (picked.empty()) {
+        return 0;
+    }
+
+    auto preferred = choosePrimaryPreferredPick(picked);
     if (!picked[preferred].passesGate) {
-        for (std::size_t i = 0; i < picked.size(); ++i) {
-            if (picked[i].passesGate) {
-                preferred = i;
-                break;
-            }
+        if (auto fallback = chooseAllowedFallbackPick(picked)) {
+            preferred = *fallback;
         }
     }
 
@@ -365,7 +507,8 @@ bool SoFCUnifiedSelection::hasSelectionGate(const PickedInfo& info)
 SelectionPickPolicy::Candidate SoFCUnifiedSelection::getPickCandidate(
     const PickedInfo& info,
     const Document* doc,
-    const PickedInfo* firstPicked
+    const PickedInfo* firstPicked,
+    const SbVec2f* cursorPosition
 )
 {
     SelectionPickPolicy::Candidate candidate;
@@ -378,20 +521,24 @@ SelectionPickPolicy::Candidate SoFCUnifiedSelection::getPickCandidate(
     if (firstPicked && info.pp && firstPicked->pp) {
         candidate.closeToFirst = info.pp->getPoint().equals(firstPicked->pp->getPoint(), 0.2F);
     }
+    if (cursorPosition) {
+        candidate.cursorDistanceSquared = getCursorDistanceSquared(info.pp, *cursorPosition);
+    }
 
     return candidate;
 }
 
 std::vector<SelectionPickPolicy::Candidate> SoFCUnifiedSelection::getPickCandidates(
     const std::vector<PickedInfo>& picked,
-    const Document* doc
+    const Document* doc,
+    const SbVec2f* cursorPosition
 )
 {
     std::vector<SelectionPickPolicy::Candidate> candidates;
     candidates.reserve(picked.size());
     const PickedInfo* firstPicked = picked.empty() ? nullptr : &picked.front();
     for (const auto& info : picked) {
-        candidates.push_back(getPickCandidate(info, doc, firstPicked));
+        candidates.push_back(getPickCandidate(info, doc, firstPicked, cursorPosition));
     }
 
     return candidates;
@@ -402,21 +549,34 @@ bool SoFCUnifiedSelection::canFinalizeSinglePick(const std::vector<PickedInfo>& 
     return SelectionPickPolicy::canFinalizeSinglePick(getPickCandidates(picked, nullptr));
 }
 
-std::vector<SoFCUnifiedSelection::PickedInfo> SoFCUnifiedSelection::getPickedList(
-    SoHandleEventAction* action,
-    bool singlePick
+bool SoFCUnifiedSelection::shouldExpandPickRadius(const std::vector<PickedInfo>& picked)
+{
+    return SelectionPickPolicy::shouldExpandPickRadius(getPickCandidates(picked, nullptr));
+}
+
+std::vector<SoFCUnifiedSelection::PickedInfo> SoFCUnifiedSelection::collectPickedList(
+    const SoPickedPointList& points,
+    const SoPath* actionPath,
+    bool singlePick,
+    bool copyPickedPoints,
+    const SelectionPickContext* pickContext
 ) const
 {
     ViewProvider* last_vp = nullptr;
     std::vector<PickedInfo> ret;
-    const SoPickedPointList& points = action->getPickedPointList();
     for (int i = 0, count = points.getLength(); i < count; ++i) {
         PickedInfo info;
-        info.pp = points[i];
+        if (copyPickedPoints) {
+            info.ownedPoint = std::shared_ptr<const SoPickedPoint>(new SoPickedPoint(*points[i]));
+            info.pp = info.ownedPoint.get();
+        }
+        else {
+            info.pp = points[i];
+        }
         info.vpd = nullptr;
         ViewProvider* vp = nullptr;
         auto path = Gui::toFullPath(info.pp->getPath());
-        if (this->pcDocument && path && path->containsPath(action->getCurPath())) {
+        if (this->pcDocument && path && actionPath && path->containsPath(actionPath)) {
             vp = this->pcDocument->getViewProviderByPathFromHead(path);
             if (singlePick && last_vp && last_vp != vp && canFinalizeSinglePick(ret)) {
                 break;
@@ -443,7 +603,7 @@ std::vector<SoFCUnifiedSelection::PickedInfo> SoFCUnifiedSelection::getPickedLis
             }
             break;
         }
-        if (!info.vpd->getElementPicked(info.pp, info.element)) {
+        if (!info.vpd->getElementPicked(info.pp, info.element, pickContext)) {
             continue;
         }
 
@@ -453,16 +613,86 @@ std::vector<SoFCUnifiedSelection::PickedInfo> SoFCUnifiedSelection::getPickedLis
         ret.push_back(info);
     }
 
+    return ret;
+}
+
+std::vector<SoFCUnifiedSelection::PickedInfo> SoFCUnifiedSelection::getExpandedPickedList(
+    SoHandleEventAction* action
+) const
+{
+    if (!action || !action->getEvent()) {
+        return {};
+    }
+
+    const SoPath* actionPath = action->getCurPath();
+    if (!actionPath) {
+        return {};
+    }
+
+    SoNode* sceneRoot = actionPath->getHead();
+    if (!sceneRoot) {
+        return {};
+    }
+
+    constexpr float expandedPickRadiusMultiplier = 2.0F;
+
+    SoRayPickAction pickAction(action->getViewportRegion());
+    pickAction.setPoint(action->getEvent()->getPosition());
+    pickAction.setRadius(action->getPickRadius() * expandedPickRadiusMultiplier);
+    pickAction.setPickAll(true);
+    pickAction.apply(sceneRoot);
+
+    const auto pickContext = getPickContext(this->pcDocument, action);
+    auto expanded = collectPickedList(
+        pickAction.getPickedPointList(),
+        actionPath,
+        false,
+        true,
+        pickContext.pickContext()
+    );
+    if (expanded.empty()) {
+        return {};
+    }
+
+    auto candidates = getPickCandidates(expanded, this->pcDocument, pickContext.cursorPosition());
+    if (SelectionPickPolicy::shouldExpandPickRadius(candidates)) {
+        return {};
+    }
+
+    auto pickedIndex = SelectionPickPolicy::choosePreferredPick(candidates);
+    return {expanded[pickedIndex]};
+}
+
+std::vector<SoFCUnifiedSelection::PickedInfo> SoFCUnifiedSelection::getPickedList(
+    SoHandleEventAction* action,
+    bool singlePick
+) const
+{
+    const auto pickContext = getPickContext(this->pcDocument, action);
+    auto ret = collectPickedList(
+        action->getPickedPointList(),
+        action->getCurPath(),
+        singlePick,
+        false,
+        pickContext.pickContext()
+    );
+
+    if (singlePick && shouldExpandPickRadius(ret)) {
+        auto expanded = getExpandedPickedList(action);
+        if (!expanded.empty()) {
+            return expanded;
+        }
+    }
+
     if (ret.size() <= 1) {
         return ret;
     }
 
     // To identify the picking of lines in a concave area we have to get all intersection points.
-    // If the preferred point is rejected by the active selection gate, choose the first allowed
+    // If the preferred point is rejected by the active selection gate, choose the nearest allowed
     // candidate still inside the viewer pick radius.
-    auto pickedIndex = SelectionPickPolicy::choosePreferredPick(
-        getPickCandidates(ret, this->pcDocument)
-    );
+    auto candidates = getPickCandidates(ret, this->pcDocument, pickContext.cursorPosition());
+    auto pickedIndex = SelectionPickPolicy::choosePreferredPick(candidates);
     auto itPicked = ret.begin() + pickedIndex;
 
     if (singlePick) {
@@ -735,15 +965,29 @@ bool SoFCUnifiedSelection::setPreselect(const PickedInfo& info)
     }
 
     const auto& pt = info.pp->getPoint();
-    return setPreselect(
-        Gui::toFullPath(info.pp->getPath()),
-        info.pp->getDetail(),
-        info.vpd,
-        info.element.c_str(),
-        pt[0],
-        pt[1],
-        pt[2]
-    );
+    const SoDetail* det = info.pp->getDetail();
+    SoDetail* detResolved = nullptr;
+    auto path = Gui::toFullPath(info.pp->getPath());
+    if (info.vpd) {
+        std::string rawElement;
+        if (info.vpd->getElementPicked(info.pp, rawElement) && rawElement != info.element) {
+            detailPath->truncate(0);
+            SoDetail* detCandidate = nullptr;
+            if (info.vpd->getDetailPath(info.element.c_str(), detailPath, true, detCandidate)
+                && detailPath->getLength()) {
+                path = detailPath;
+                det = detCandidate;
+                detResolved = detCandidate;
+            }
+            else {
+                delete detCandidate;
+            }
+        }
+    }
+
+    bool highlighted = setPreselect(path, det, info.vpd, info.element.c_str(), pt[0], pt[1], pt[2]);
+    delete detResolved;
+    return highlighted;
 }
 
 bool SoFCUnifiedSelection::setPreselect(
@@ -865,6 +1109,8 @@ bool SoFCUnifiedSelection::setSelection(const std::vector<PickedInfo>& infos, bo
     static char buf[513];
     auto subName = info.element;
     std::string objectName = objname;
+    std::string rawElement;
+    bool syntheticPickedElement = vpd->getElementPicked(pp, rawElement) && rawElement != info.element;
 
     if (ctrlDown) {
         if (Gui::Selection().isSelected(docname, objname, info.element.c_str(), ResolveMode::NoResolve)) {
@@ -932,6 +1178,7 @@ bool SoFCUnifiedSelection::setSelection(const std::vector<PickedInfo>& infos, bo
         // We need to convert the short name in the selection to a full element path to look it up
         // Ex:  Body.Pad.Face9  to Body.Pad.;g3;SKT;:H12dc,E;FAC;:H12dc:4,F;:G0;XTR;:H12dc:8,F.Face9
         getFullSubElementName(subName);
+        const auto clickedSubName = subName;
         std::string subSelected
             = Gui::Selection().getSelectedElement(vpd->getObject(), subName.c_str());
 
@@ -961,14 +1208,24 @@ bool SoFCUnifiedSelection::setSelection(const std::vector<PickedInfo>& infos, bo
                 }
             }
             if (!nextsub.empty() || !subSelected.empty()) {
-                hasNext = true;
-                subName = nextsub;
-                detailPath->truncate(0);
-                if (vpd->getDetailPath(subName.c_str(), detailPath, true, detNext)
-                    && detailPath->getLength()) {
-                    pPath = detailPath;
-                    det = detNext;
-                    FC_TRACE("select next " << objectName << ", " << subName);
+                // Keep the clicked subelement when the gate rejects the next hierarchy level.
+                if (Gui::Selection().testSelection(
+                        vpd->getObject()->getDocument(),
+                        vpd->getObject(),
+                        nextsub.c_str()
+                    )) {
+                    hasNext = true;
+                    subName = nextsub;
+                    detailPath->truncate(0);
+                    if (vpd->getDetailPath(subName.c_str(), detailPath, true, detNext)
+                        && detailPath->getLength()) {
+                        pPath = detailPath;
+                        det = detNext;
+                        FC_TRACE("select next " << objectName << ", " << subName);
+                    }
+                }
+                else {
+                    subName = clickedSubName;
                 }
             }
         }
@@ -1003,6 +1260,20 @@ bool SoFCUnifiedSelection::setSelection(const std::vector<PickedInfo>& infos, bo
             );
 
             getMainWindow()->showMessage(QString::fromLatin1(buf));
+        }
+    }
+
+    if (!ctrlDown && !hasNext && type != SoSelectionElementAction::None && syntheticPickedElement) {
+        detailPath->truncate(0);
+        SoDetail* detCandidate = nullptr;
+        if (vpd->getDetailPath(subName.c_str(), detailPath, true, detCandidate)
+            && detailPath->getLength()) {
+            pPath = detailPath;
+            det = detCandidate;
+            detNext = detCandidate;
+        }
+        else {
+            delete detCandidate;
         }
     }
 
