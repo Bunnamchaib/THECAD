@@ -340,6 +340,14 @@ std::optional<gp_Pnt> ViewProviderHole::getHoleOrigin(const PartDesign::Hole* pc
     return std::nullopt;
 }
 
+std::vector<gp_Pnt> ViewProviderHole::getHoleLocations(const PartDesign::Hole* pcHole) const
+{
+    if (!pcHole) {
+        return {};
+    }
+    return pcHole->getHoleLocations();
+}
+
 std::vector<TopoDS_Face> ViewProviderHole::collectBoreFaces(const PartDesign::Hole* pcHole) const
 {
     std::vector<TopoDS_Face> boreFaces;
@@ -358,7 +366,13 @@ std::vector<TopoDS_Face> ViewProviderHole::collectBoreFaces(const PartDesign::Ho
     }
     gp_Dir holeAxis = *holeNormalOpt;
 
+    std::vector<gp_Pnt> validLocations = getHoleLocations(pcHole);
+    if (validLocations.empty()) {
+        return boreFaces;
+    }
+
     const double holeRadius = pcHole->Diameter.getValue() / 2.0;
+    const double distTolerance = holeRadius + Precision::Confusion();
     const bool isTapered = pcHole->Tapered.getValue();
     const double taperSemiAngleRad = isTapered
         ? Base::toRadians(90 - pcHole->TaperedAngle.getValue())
@@ -377,6 +391,8 @@ std::vector<TopoDS_Face> ViewProviderHole::collectBoreFaces(const PartDesign::Ho
         }
 
         gp_Ax1 axis;
+        bool isMatch = false;
+
         if (!isTapered) {
             if (!surf->IsKind(STANDARD_TYPE(Geom_CylindricalSurface))) {
                 continue;
@@ -386,6 +402,13 @@ std::vector<TopoDS_Face> ViewProviderHole::collectBoreFaces(const PartDesign::Ho
                 continue;
             }
             axis = cyl->Axis();
+            gp_Pnt cylCenter = cyl->Location();
+            for (const auto& loc : validLocations) {
+                if (cylCenter.Distance(loc) < distTolerance) {
+                    isMatch = true;
+                    break;
+                }
+            }
         }
         else {
             if (!surf->IsKind(STANDARD_TYPE(Geom_ConicalSurface))) {
@@ -397,6 +420,17 @@ std::vector<TopoDS_Face> ViewProviderHole::collectBoreFaces(const PartDesign::Ho
                 continue;
             }
             axis = con->Axis();
+            gp_Pnt coneCenter = con->Location();
+            for (const auto& loc : validLocations) {
+                if (coneCenter.Distance(loc) < distTolerance) {
+                    isMatch = true;
+                    break;
+                }
+            }
+        }
+
+        if (!isMatch) {
+            continue;
         }
 
         if (!axis.Direction().IsParallel(holeAxis, Precision::Angular())) {
