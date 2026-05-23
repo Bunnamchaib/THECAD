@@ -128,6 +128,15 @@ class ObjectArray:
                 "Make copies in X direction before Y in Linear 2D pattern",
             ),
         )
+        obj.addProperty(
+            "App::PropertyBool",
+            "ReverseDirection",
+            "Pattern",
+            QT_TRANSLATE_NOOP(
+                "App::Property",
+                "Start from farthest repeat",
+            ),
+        )
 
         # Random properties group
         obj.addProperty(
@@ -178,7 +187,7 @@ class ObjectArray:
         obj.setEditorMode("CycleTime", 1)  # read-only
 
         angleMode = centreMode = copiesXMode = copiesYMode = swapDirectionMode = 2
-        copiesMode = offsetMode = 2
+        copiesMode = offsetMode = reverseDirectionMode = 2
         if obj.Type == "Linear1D":
             copiesMode = offsetMode = 0
         elif obj.Type == "Linear2D":
@@ -243,6 +252,16 @@ class ObjectArray:
                 QT_TRANSLATE_NOOP("App::Property", "Operations cycle time estimation"),
             )
             obj.CycleTime = self.getCycleTimeEstimate(obj)
+        if not hasattr(obj, "ReverseDirection"):
+            obj.addProperty(
+                "App::PropertyBool",
+                "ReverseDirection",
+                "Pattern",
+                QT_TRANSLATE_NOOP(
+                    "App::Property",
+                    "Start from farthest repeat",
+                ),
+            )
 
         self.setEditorModes(obj)
 
@@ -277,9 +296,10 @@ class ObjectArray:
             obj.Offset,
             obj.CopiesX,
             obj.CopiesY,
-            obj.Angle,
+            obj.Angle.Value,
             obj.Centre,
             obj.SwapDirection,
+            obj.ReverseDirection,
             jitterMagnitude,
             jitterAngle,
         )
@@ -335,6 +355,7 @@ class PathArray:
         angle,
         centre,
         swapDirection,
+        reverse,
         jitterMagnitude,
         jitterAngle,
     ):
@@ -347,6 +368,7 @@ class PathArray:
         self.polarAngle = angle
         self.polarCentre = centre
         self.swapDirection = swapDirection
+        self.reverse = reverse
         self.jitterMagnitude = jitterMagnitude
         self.jitterAngle = jitterAngle
 
@@ -404,7 +426,7 @@ class PathArray:
 
     def getLinear1DArray(self, commands):
         """Array type Linear1D"""
-        for i in range(self.copies):
+        for i in reversed(range(self.copies)) if self.reverse else range(self.copies):
             pos = FreeCAD.Vector(
                 self.offsetVector.x * (i + 1),
                 self.offsetVector.y * (i + 1),
@@ -422,8 +444,10 @@ class PathArray:
 
     def getLinear2DXYArray(self, commands):
         """Array type Linear2D with initial X direction"""
-        for i in range(self.copiesY + 1):
-            for j in range(self.copiesX + 1):
+        rngX = list(reversed(range(self.copiesX + 1))) if self.reverse else range(self.copiesX + 1)
+        rngY = reversed(range(self.copiesY + 1)) if self.reverse else range(self.copiesY + 1)
+        for i in rngY:
+            for j in rngX:
                 if (i % 2) == 0:
                     pos = FreeCAD.Vector(
                         self.offsetVector.x * j,
@@ -450,8 +474,10 @@ class PathArray:
 
     def getLinear2DYXArray(self, commands):
         """Array type Linear2D with initial Y direction"""
-        for i in range(self.copiesX + 1):
-            for j in range(self.copiesY + 1):
+        rngX = reversed(range(self.copiesX + 1)) if self.reverse else range(self.copiesX + 1)
+        rngY = list(reversed(range(self.copiesY + 1))) if self.reverse else range(self.copiesY + 1)
+        for i in rngX:
+            for j in rngY:
                 if (i % 2) == 0:
                     pos = FreeCAD.Vector(
                         self.offsetVector.x * i,
@@ -478,13 +504,18 @@ class PathArray:
 
     def getPolarArray(self, commands):
         """Array type Polar"""
-        for i in range(self.copies):
-            ang = 360
-            if self.copies > 0:
-                ang = self.polarAngle / self.copies * (1 + i)
+        if not self.copies:
+            return
 
+        if Path.Geom.isRoughly(self.polarAngle, 360):
+            stepAng = self.polarAngle / (self.copies + 1)
+        else:
+            stepAng = self.polarAngle / self.copies
+
+        for i in reversed(range(self.copies)) if self.reverse else range(self.copies):
             # prepare placement for polar pattern
             pl = FreeCAD.Placement()
+            ang = stepAng * (i + 1)
             pl.rotate(self.polarCentre, FreeCAD.Vector(0, 0, 1), ang)
 
             # add jitter to placement
