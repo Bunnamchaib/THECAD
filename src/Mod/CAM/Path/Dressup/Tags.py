@@ -695,7 +695,7 @@ class PathData:
         else:
             self.edges = []
         self.baseWires = self.findBottomWire(self.edges)
-        self.obj.Proxy.amountClosedWires = len(self.baseWires)
+        self.obj.Proxy.amountClosedWires = max(1, len(self.baseWires))
 
     def findBottomWire(self, edges):
         minZ, maxZ = self.findZLimits(edges)
@@ -708,12 +708,7 @@ class PathData:
             and Path.Geom.isRoughly(e.Vertexes[1].Point.z, minZ)
         ]
         self.bottomEdges = Part.sortEdges(bottom)
-        wires = []
-        for edgesSorted in self.bottomEdges:
-            wire = Part.Wire(edgesSorted)
-            if wire.isClosed():
-                wires.append(wire)
-        return wires
+        return [Part.Wire(se) for se in self.bottomEdges]
 
     def supportsTagGeneration(self):
         return self.baseWires is not None
