@@ -3316,11 +3316,7 @@ void ConstraintP2PDistance3D::evaluate()
 
 // --------------------------------------------------------
 // Parallel3D
-ConstraintParallel3D::ConstraintParallel3D(Point3D& p1,
-                                           Point3D& p2,
-                                           Point3D& p3,
-                                           Point3D& p4,
-                                           Component comp)
+ConstraintParallel3D::ConstraintParallel3D(Point3D& p1, Point3D& p2, Point3D& p3, Point3D& p4, Component comp)
     : component(comp)
 {
     pvec.push_back(p1.x);
@@ -3352,8 +3348,7 @@ void ConstraintParallel3D::rescale(double coef)
     double dx2 = (*p3x() - *p4x());
     double dy2 = (*p3y() - *p4y());
     double dz2 = (*p3z() - *p4z());
-    double lengthProduct =
-        (dx1 * dx1 + dy1 * dy1 + dz1 * dz1) * (dx2 * dx2 + dy2 * dy2 + dz2 * dz2);
+    double lengthProduct = (dx1 * dx1 + dy1 * dy1 + dz1 * dz1) * (dx2 * dx2 + dy2 * dy2 + dz2 * dz2);
     scale = coef / sqrt(lengthProduct);
 }
 

@@ -106,11 +106,13 @@ public:
     void addConstraintCoordinateZ(int tagId, int pointHandle, double value);
 
     /// Lock a point x/y/z to its current value. lockX/Y/Z toggles individual axes.
-    void groundPoint(int pointHandle,
-                     int tagId = 0,
-                     bool lockX = true,
-                     bool lockY = true,
-                     bool lockZ = true);
+    void groundPoint(
+        int pointHandle,
+        int tagId = 0,
+        bool lockX = true,
+        bool lockY = true,
+        bool lockZ = true
+    );
 
     int solve();
 
