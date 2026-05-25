@@ -600,7 +600,7 @@ class ObjectDressup:
         else:
             stepLength = self.job.GeometryTolerance.Value * 10  # 2
             stepAngle = stepLength / radius
-        stepAngle = angle / math.ceil(angle / stepAngle)
+        stepAngle = angle / math.ceil(round(angle / stepAngle, 6))
 
         return stepAngle
 
