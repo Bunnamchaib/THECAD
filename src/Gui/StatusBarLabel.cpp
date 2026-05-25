@@ -24,10 +24,15 @@
 #include <QMenu>
 #include <QClipboard>
 #include <QApplication>
+#include <QHash>
 #include <QStatusBar>
 #include <QAction>
 #include <QContextMenuEvent>
 #include <QHideEvent>
+#include <QPointer>
+#include <QTimer>
+
+#include <utility>
 
 #include "StatusBarLabel.h"
 #include <App/Application.h>
@@ -51,40 +56,96 @@ StatusBarLabel::StatusBarLabel(QWidget* parent, const std::string& parameterName
     }
 }
 
-void StatusBarLabel::contextMenuEvent(QContextMenuEvent* event)
+static void addToggleAction(QMenu& menu, QWidget* widget)
 {
-    QMenu menu(this);
+    QAction* action = menu.addAction(widget->windowTitle());
+    action->setCheckable(true);
 
-    // Reproduce standard status bar widget menu
-    if (auto* statusBar = qobject_cast<QStatusBar*>(parentWidget())) {
-        for (QObject* child : statusBar->children()) {
-            QWidget* widget = qobject_cast<QWidget*>(child);
-            if (!widget) {
-                continue;
-            }
-            auto title = widget->windowTitle();
-            if (title.isEmpty()) {
-                continue;
-            }
+    // Widgets such as the progress bar manage their own show/hide lifecycle and
+    // expose a userEnabled Q_PROPERTY so the checked state reflects the user's
+    // preference rather than the transient isVisible() state.
+    QVariant userEnabled = widget->property("userEnabled");
+    if (userEnabled.isValid()) {
+        action->setChecked(userEnabled.toBool());
+        QObject::connect(action, &QAction::toggled, widget, [widget](bool checked) {
+            widget->setProperty("userEnabled", checked);
+        });
+    }
+    else {
+        action->setChecked(widget->isVisible());
+        QObject::connect(action, &QAction::toggled, widget, &QWidget::setVisible);
+    }
+}
 
-            QAction* action = menu.addAction(title);
-            action->setCheckable(true);
-            action->setChecked(widget->isVisible());
-            QObject::connect(action, &QAction::toggled, widget, &QWidget::setVisible);
+// static
+void StatusBarLabel::buildToggleMenu(QMenu& menu, QStatusBar* statusBar)
+{
+    // Desired display order in the context menu, identified by object name.
+    // Any titled widget not listed here is appended after these entries.
+    static const QStringList order = {
+        QStringLiteral("actionLabel"),
+        QStringLiteral("hintLabel"),
+        QStringLiteral("rightSideLabel"),
+        QStringLiteral("progressBar"),
+        QStringLiteral("toggleBottomPanelsButton"),
+        QStringLiteral("notificationArea"),
+        QStringLiteral("NavigationIndicator"),
+        QStringLiteral("sizeLabel"),
+    };
+
+    // Collect all titled children keyed by object name for O(1) lookup.
+    QHash<QString, QWidget*> byName;
+    for (QObject* child : statusBar->children()) {
+        auto* widget = qobject_cast<QWidget*>(child);
+        if (widget && !widget->windowTitle().isEmpty()) {
+            byName.insert(widget->objectName(), widget);
         }
     }
 
-    if (textInteractionFlags() & Qt::TextSelectableByMouse) {
-        menu.addSeparator();  // ----------
-
-        // Copy + Select All
-        menu.addAction(tr("Copy"), [this]() {
-            QApplication::clipboard()->setText(this->selectedText());
-        });
-        menu.addAction(tr("Select All"), [this]() { this->setSelection(0, this->text().length()); });
+    // Emit entries in the declared order first.
+    for (const QString& name : order) {
+        auto it = byName.find(name);
+        if (it != byName.end()) {
+            addToggleAction(menu, it.value());
+            byName.erase(it);
+        }
     }
 
-    menu.exec(event->globalPos());
+    // Append any remaining titled widgets not covered by the order list.
+    for (auto* widget : std::as_const(byName)) {
+        addToggleAction(menu, widget);
+    }
+}
+
+void StatusBarLabel::contextMenuEvent(QContextMenuEvent* event)
+{
+    event->accept();
+
+    const QPoint globalPos = event->globalPos();
+    QPointer<StatusBarLabel> self(this);
+    QTimer::singleShot(0, this, [self, globalPos]() {
+        if (!self) {
+            return;
+        }
+        QMenu menu(self);
+        if (auto* statusBar = qobject_cast<QStatusBar*>(self->parentWidget())) {
+            buildToggleMenu(menu, statusBar);
+        }
+        if (self->textInteractionFlags() & Qt::TextSelectableByMouse) {
+            menu.addSeparator();
+            menu.addAction(tr("Copy"), [self]() {
+                if (self) {
+                    QApplication::clipboard()->setText(self->selectedText());
+                }
+            });
+            menu.addAction(tr("Select All"), [self]() {
+                if (self) {
+                    self->setSelection(0, self->text().length());
+                }
+            });
+        }
+        menu.exec(globalPos);
+    });
 }
 
 void StatusBarLabel::setVisible(bool visible)

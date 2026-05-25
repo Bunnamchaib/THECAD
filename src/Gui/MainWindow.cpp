@@ -193,10 +193,18 @@ public:
     explicit DimensionWidget(QWidget* parent)
         : QPushButton(parent)
         , WindowParameter("Units")
+        , hGrpMainWindow(
+              App::GetApplication().GetParameterGroupByPath(
+                  "User parameter:BaseApp/Preferences/MainWindow"
+              )
+          )
     {
         setFlat(true);
         setText(qApp->translate("Gui::MainWindow", "Dimension"));
         setMinimumWidth(120);
+        //: A context menu action used to show or hide the unit system chooser in the status bar
+        setWindowTitle(qApp->translate("Gui::MainWindow", "Unit System"));
+        QPushButton::setVisible(hGrpMainWindow->GetBool("DimensionWidgetEnabled", true));
 
         // create the action buttons
         auto* menu = new QMenu(this);
@@ -251,6 +259,12 @@ public:
         }
     }
 
+    void setVisible(bool visible) override
+    {
+        hGrpMainWindow->SetBool("DimensionWidgetEnabled", visible);
+        QPushButton::setVisible(visible);
+    }
+
     void setUserSchema(int userSchema)
     {
         App::Document* doc = App::GetApplication().getActiveDocument();
@@ -270,6 +284,8 @@ public:
     }
 
 private:
+    ParameterGrp::handle hGrpMainWindow;
+
     void unitChanged()
     {
         ParameterGrp::handle hGrpu = App::GetApplication().GetParameterGroupByPath(
@@ -419,18 +435,38 @@ MainWindow::MainWindow(QWidget* parent, Qt::WindowFlags f)
 
     // labels and progressbar
     d->status = new StatusBarObserver();
-    d->actionLabel = new StatusBarLabel(statusBar());
+    d->actionLabel = new StatusBarLabel(statusBar(), "PreselectionEnabled");
+    d->actionLabel->setObjectName(QStringLiteral("actionLabel"));
     d->actionLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    //: A context menu action used to show or hide the preselection info in the status bar
+    d->actionLabel->setWindowTitle(tr("Preselection"));
     d->sizeLabel = new DimensionWidget(statusBar());
+    d->sizeLabel->setObjectName(QStringLiteral("sizeLabel"));
 
     statusBar()->addWidget(d->actionLabel, 1);
 
     QProgressBar* progressBar = Gui::SequencerBar::instance()->getProgressBar(statusBar());
+    progressBar->setObjectName(QStringLiteral("progressBar"));
     statusBar()->addPermanentWidget(progressBar, 0);
     statusBar()->addPermanentWidget(d->sizeLabel, 0);
 
-    // Toggle bottom panels button. Must be added after progressBar and sizeLabel so it appears as
-    // the rightmost permanent widget.
+    // hint label
+    d->hintLabel = new InputHintWidget(statusBar());
+    d->hintLabel->setObjectName(QStringLiteral("hintLabel"));
+    //: A context menu action used to show or hide the input hints in the status bar
+    d->hintLabel->setWindowTitle(tr("Input Hints"));
+
+    statusBar()->addWidget(d->hintLabel);
+
+    // right side label
+    d->rightSideLabel = new StatusBarLabel(statusBar(), "QuickMeasureEnabled");
+    d->rightSideLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    statusBar()->addPermanentWidget(d->rightSideLabel);
+    d->rightSideLabel->setObjectName(QStringLiteral("rightSideLabel"));
+    //: A context menu action used to enable or disable quick measure in the status bar
+    d->rightSideLabel->setWindowTitle(tr("Quick Measure"));
+
+    // Toggle bottom panels button. Added after Quick Measure so it sits to its right.
     auto* toggleBottomPanelsButton = new QToolButton(statusBar());
     toggleBottomPanelsButton->setObjectName(QStringLiteral("toggleBottomPanelsButton"));
     //: A context menu action used to show or hide the Toggle Bottom Panels button in the status bar
@@ -450,22 +486,6 @@ MainWindow::MainWindow(QWidget* parent, Qt::WindowFlags f)
     });
     statusBar()->addPermanentWidget(toggleBottomPanelsButton);
 
-    // hint label
-    d->hintLabel = new InputHintWidget(statusBar());
-    d->hintLabel->setObjectName(QStringLiteral("hintLabel"));
-    //: A context menu action used to show or hide the input hints in the status bar
-    d->hintLabel->setWindowTitle(tr("Input Hints"));
-
-    statusBar()->addWidget(d->hintLabel);
-
-    // right side label
-    d->rightSideLabel = new StatusBarLabel(statusBar(), "QuickMeasureEnabled");
-    d->rightSideLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    statusBar()->addPermanentWidget(d->rightSideLabel);
-    d->rightSideLabel->setObjectName(QStringLiteral("rightSideLabel"));
-    //: A context menu action used to enable or disable quick measure in the status bar
-    d->rightSideLabel->setWindowTitle(tr("Quick Measure"));
-
     auto hGrp = App::GetApplication().GetParameterGroupByPath(
         "User parameter:BaseApp/Preferences/NotificationArea"
     );
@@ -476,10 +496,22 @@ MainWindow::MainWindow(QWidget* parent, Qt::WindowFlags f)
         NotificationArea* notificationArea = new NotificationArea(statusBar());
         notificationArea->setObjectName(QStringLiteral("notificationArea"));
         //: A context menu action used to show or hide the 'notificationArea' toolbar widget
-        notificationArea->setWindowTitle(tr("Notification Area"));
+        notificationArea->setWindowTitle(tr("Notifications"));
         notificationArea->setStyleSheet(QStringLiteral("text-align:center;"));
         statusBar()->addPermanentWidget(notificationArea);
     }
+
+    // Ensure the widget toggle context menu is reachable even when all StatusBarLabel
+    // widgets are hidden — right-clicking the status bar background also shows it.
+    statusBar()->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(statusBar(), &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+        const QPoint globalPos = statusBar()->mapToGlobal(pos);
+        QTimer::singleShot(0, this, [this, globalPos]() {
+            QMenu menu(statusBar());
+            StatusBarLabel::buildToggleMenu(menu, qobject_cast<QStatusBar*>(statusBar()));
+            menu.exec(globalPos);
+        });
+    });
 
     // clears the action label
     d->actionTimer = new QTimer(this);
