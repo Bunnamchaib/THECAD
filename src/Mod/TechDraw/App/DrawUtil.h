@@ -93,6 +93,21 @@ public:
     static std::string getGeomTypeFromName(const std::string& geomName);
     static bool isGeomTypeConsistent(const std::vector<std::string>& geomNames);
     static std::string makeGeomName(const std::string& geomType, int index);
+
+    // Geometric fingerprint helpers for stable 2D dimension references (#19871).
+    // Format: "G|<kind>|<mx>|<my>|<len>|<cx>|<cy>" for edges,
+    //         "V|<x>|<y>" for vertices. An empty string marks a slot that
+    // should be skipped (e.g. view-only refs, cosmetic edges, or capture failure).
+    // Inputs are in page-space (the coordinate system stored on the projected
+    // TopoDS shapes), so fingerprints are only stable while Scale / Direction /
+    // Rotation of the owning view are unchanged.
+    static std::string edgeFingerprint(const TopoDS_Edge& edge, char kind);
+    static std::string vertexFingerprint(const TopoDS_Vertex& vert);
+    // Non-negative score (lower = better). Returns -1 if kinds differ or
+    // either fingerprint is empty / malformed.
+    static double fingerprintScore(const std::string& a, const std::string& b);
+    // Tight equality: same kind, midpoint within 1e-3 mm, length within 0.1 %.
+    static bool fingerprintsNearExact(const std::string& a, const std::string& b);
     static bool isSamePoint(TopoDS_Vertex v1, TopoDS_Vertex v2, double tolerance = VERTEXTOLERANCE);
     static bool isZeroEdge(TopoDS_Edge e, double tolerance = VERTEXTOLERANCE);
     static double simpleMinDist(TopoDS_Shape s1, TopoDS_Shape s2);

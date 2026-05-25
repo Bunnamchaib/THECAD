@@ -21,6 +21,7 @@
  ***************************************************************************/
 
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -154,6 +155,213 @@ std::string DrawUtil::makeGeomName(const std::string& geomType, int index)
     std::stringstream newName;
     newName << geomType << index;
     return newName.str();
+}
+
+namespace
+{
+static std::string fmt6g(double v)
+{
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%.6g", v);
+    return buf;
+}
+
+struct EdgeFP
+{
+    bool valid {false};
+    char kind {'O'};
+    double mx {0.0}, my {0.0};
+    double length {0.0};
+    double cx {0.0}, cy {0.0};
+};
+
+struct VertexFP
+{
+    bool valid {false};
+    double x {0.0}, y {0.0};
+};
+
+static std::vector<std::string> splitPipes(const std::string& body)
+{
+    std::vector<std::string> out;
+    std::string current;
+    for (char c : body) {
+        if (c == '|') {
+            out.push_back(current);
+            current.clear();
+        }
+        else {
+            current.push_back(c);
+        }
+    }
+    out.push_back(current);
+    return out;
+}
+
+static EdgeFP parseEdgeFingerprint(const std::string& fp)
+{
+    EdgeFP out;
+    if (fp.size() < 2 || fp[0] != 'G' || fp[1] != '|') {
+        return out;
+    }
+    auto tokens = splitPipes(fp.substr(2));
+    if (tokens.size() != 6 || tokens[0].empty()) {
+        return out;
+    }
+    try {
+        out.kind = tokens[0][0];
+        out.mx = std::stod(tokens[1]);
+        out.my = std::stod(tokens[2]);
+        out.length = std::stod(tokens[3]);
+        out.cx = std::stod(tokens[4]);
+        out.cy = std::stod(tokens[5]);
+        out.valid = true;
+    }
+    catch (const std::exception&) {
+        out.valid = false;
+    }
+    return out;
+}
+
+static VertexFP parseVertexFingerprint(const std::string& fp)
+{
+    VertexFP out;
+    if (fp.size() < 2 || fp[0] != 'V' || fp[1] != '|') {
+        return out;
+    }
+    std::string body = fp.substr(2);
+    auto bar = body.find('|');
+    if (bar == std::string::npos) {
+        return out;
+    }
+    try {
+        out.x = std::stod(body.substr(0, bar));
+        out.y = std::stod(body.substr(bar + 1));
+        out.valid = true;
+    }
+    catch (const std::exception&) {
+        out.valid = false;
+    }
+    return out;
+}
+}  // namespace
+
+//! Build a compact geometric fingerprint string for a projected edge.
+//! See the header doc for the format. Returns the empty string if the
+//! inputs are unusable.
+std::string DrawUtil::edgeFingerprint(const TopoDS_Edge& edge, char kind)
+{
+    if (edge.IsNull()) {
+        return {};
+    }
+    try {
+        BRepAdaptor_Curve adaptor(edge);
+        double length = GCPnts_AbscissaPoint::Length(adaptor);
+        double midParam = (adaptor.FirstParameter() + adaptor.LastParameter()) / 2.0;
+        gp_Pnt midPnt = adaptor.Value(midParam);
+
+        Bnd_Box box;
+        BRepBndLib::Add(edge, box, false);
+        double xmin, ymin, zmin, xmax, ymax, zmax;
+        if (box.IsVoid()) {
+            xmin = ymin = zmin = xmax = ymax = zmax = 0.0;
+        }
+        else {
+            box.Get(xmin, ymin, zmin, xmax, ymax, zmax);
+        }
+        double cx = (xmin + xmax) / 2.0;
+        double cy = (ymin + ymax) / 2.0;
+
+        std::stringstream out;
+        out << "G|" << kind << "|" << fmt6g(midPnt.X()) << "|" << fmt6g(midPnt.Y()) << "|"
+            << fmt6g(length) << "|" << fmt6g(cx) << "|" << fmt6g(cy);
+        return out.str();
+    }
+    catch (const Standard_Failure&) {
+        return {};
+    }
+}
+
+std::string DrawUtil::vertexFingerprint(const TopoDS_Vertex& vert)
+{
+    if (vert.IsNull()) {
+        return {};
+    }
+    try {
+        gp_Pnt pnt = BRep_Tool::Pnt(vert);
+        std::stringstream out;
+        out << "V|" << fmt6g(pnt.X()) << "|" << fmt6g(pnt.Y());
+        return out.str();
+    }
+    catch (const Standard_Failure&) {
+        return {};
+    }
+}
+
+//! Weighted distance between two fingerprints. Lower is a better match.
+//! Returns -1.0 if the two fingerprints are not comparable (different kind,
+//! empty, or malformed).
+double DrawUtil::fingerprintScore(const std::string& a, const std::string& b)
+{
+    if (a.empty() || b.empty() || a[0] != b[0]) {
+        return -1.0;
+    }
+    if (a[0] == 'G') {
+        EdgeFP ea = parseEdgeFingerprint(a);
+        EdgeFP eb = parseEdgeFingerprint(b);
+        if (!ea.valid || !eb.valid || ea.kind != eb.kind) {
+            return -1.0;
+        }
+        double dMid = std::hypot(ea.mx - eb.mx, ea.my - eb.my);
+        double dLen = std::fabs(ea.length - eb.length);
+        double dBbox = std::hypot(ea.cx - eb.cx, ea.cy - eb.cy);
+        // Weighted sum: midpoint dominates, length and bbox center are tie-breakers.
+        return 1.0 * dMid + 0.5 * dLen + 0.25 * dBbox;
+    }
+    if (a[0] == 'V') {
+        VertexFP va = parseVertexFingerprint(a);
+        VertexFP vb = parseVertexFingerprint(b);
+        if (!va.valid || !vb.valid) {
+            return -1.0;
+        }
+        return std::hypot(va.x - vb.x, va.y - vb.y);
+    }
+    return -1.0;
+}
+
+bool DrawUtil::fingerprintsNearExact(const std::string& a, const std::string& b)
+{
+    if (a.empty() || b.empty() || a[0] != b[0]) {
+        return false;
+    }
+    if (a[0] == 'G') {
+        EdgeFP ea = parseEdgeFingerprint(a);
+        EdgeFP eb = parseEdgeFingerprint(b);
+        if (!ea.valid || !eb.valid || ea.kind != eb.kind) {
+            return false;
+        }
+        double dMid = std::hypot(ea.mx - eb.mx, ea.my - eb.my);
+        if (dMid > 1.0e-3) {
+            return false;
+        }
+        double refLen = std::max(std::fabs(ea.length), std::fabs(eb.length));
+        if (refLen > 1.0e-6) {
+            double rel = std::fabs(ea.length - eb.length) / refLen;
+            if (rel > 1.0e-3) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (a[0] == 'V') {
+        VertexFP va = parseVertexFingerprint(a);
+        VertexFP vb = parseVertexFingerprint(b);
+        if (!va.valid || !vb.valid) {
+            return false;
+        }
+        return std::hypot(va.x - vb.x, va.y - vb.y) <= 1.0e-3;
+    }
+    return false;
 }
 
 //! true if v1 and v2 are the same geometric point within tolerance

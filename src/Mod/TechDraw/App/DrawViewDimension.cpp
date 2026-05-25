@@ -220,6 +220,14 @@ DrawViewDimension::DrawViewDimension()
         (App::Prop_None),
         "Feature bounding box corners as of last reference update.  Used by autocorrect");
 
+    ADD_PROPERTY_TYPE(
+        ReferenceFingerprints2D,
+        (),
+        "References",
+        (App::PropertyType)(App::Prop_Hidden | App::Prop_Output),
+        "Per-sub geometric fingerprints kept 1:1 with References2D to repair "
+        "stale edge/vertex indices after HLR re-runs (issue #19871)");
+
     // changing the references in the property editor will only cause problems
     References2D.setStatus(App::Property::ReadOnly, true);
     References3D.setStatus(App::Property::ReadOnly, true);
@@ -318,6 +326,7 @@ void DrawViewDimension::onChanged(const App::Property* prop)
 
     if (prop == &References2D) {
         updateSavedGeometry();
+        updateFingerprints2D();
     }
     else if (prop == &References3D) {
         // remove the old measurement object
@@ -543,6 +552,14 @@ App::DocumentObjectExecReturn* DrawViewDimension::execute()
         m_hasGeometry = true;
     }
 
+    // Issue #19871: lazy-capture fingerprints for old files that opened in a
+    // good state but have no stored fingerprints yet.
+    const std::vector<std::string>& subs2d = References2D.getSubValues();
+    const std::vector<std::string>& fps2d = ReferenceFingerprints2D.getValues();
+    if (!subs2d.empty() && fps2d.size() != subs2d.size()) {
+        captureFingerprints2D();
+    }
+
     overrideKeepUpdated(false);
     return DrawView::execute();
 }
@@ -577,8 +594,12 @@ bool DrawViewDimension::okToProceed()
     // is this check still relevant or is it replaced by the autocorrect and
     // validate methods?
     if (References3D.getValues().empty() && !checkReferences2D()) {
-        // Base::Console().warning("%s has invalid 2D References\n", getNameInDocument());
-        return false;
+        // Issue #19871: before giving up, try to repair stale 2D indices
+        // using the geometric fingerprints captured on the last good state.
+        if (!tryReconcileReferences2D() || !checkReferences2D()) {
+            // Base::Console().warning("%s has invalid 2D References\n", getNameInDocument());
+            return false;
+        }
     }
     return validateReferenceForm();
 }
@@ -1656,6 +1677,259 @@ void DrawViewDimension::updateSavedGeometry()
         SavedGeometry.setValues(newGeometry);
         saveFeatureBox();
     }
+}
+
+
+namespace
+{
+// Map TechDraw's BaseGeom GeomType enum to a single-character fingerprint kind.
+char geomTypeToKind(GeomType t)
+{
+    switch (t) {
+        case GeomType::CIRCLE:        return 'C';
+        case GeomType::ARCOFCIRCLE:   return 'A';
+        case GeomType::ELLIPSE:       return 'E';
+        case GeomType::ARCOFELLIPSE:  return 'E';
+        case GeomType::BEZIER:        return 'B';
+        case GeomType::BSPLINE:       return 'B';
+        case GeomType::GENERIC:       return 'L';
+        case GeomType::NOTDEF:
+        default:                      return 'O';
+    }
+}
+
+// Fingerprint the geometry currently pointed at by (type, index) in the view.
+// Returns empty string if the index is out of range or the edge/vertex cannot
+// be fingerprinted.
+std::string fingerprintForSub(DrawViewPart* dvp, const std::string& sub)
+{
+    if (!dvp || sub.empty()) {
+        return {};
+    }
+    int idx = 0;
+    try {
+        idx = DU::getIndexFromName(sub);
+    }
+    catch (const Base::ValueError&) {
+        return {};
+    }
+    if (idx < 0) {
+        return {};
+    }
+    std::string geomType = DU::getGeomTypeFromName(sub);
+    if (geomType == "Edge") {
+        BaseGeomPtr geom = dvp->getGeomByIndex(idx);
+        if (!geom) {
+            return {};
+        }
+        return DU::edgeFingerprint(geom->getOCCEdge(), geomTypeToKind(geom->getGeomType()));
+    }
+    if (geomType == "Vertex") {
+        VertexPtr vert = dvp->getProjVertexByIndex(idx);
+        if (!vert) {
+            return {};
+        }
+        return DU::vertexFingerprint(vert->getOCCVertex());
+    }
+    // Face or other -- not fingerprinted, leave empty.
+    return {};
+}
+}  // namespace
+
+//! Capture fingerprints for every entry in References2D.SubValues. Skips
+//! entries that can't be resolved right now (lazy capture will retry later).
+void DrawViewDimension::captureFingerprints2D()
+{
+    DrawViewPart* dvp = getViewPart();
+    if (!dvp) {
+        return;
+    }
+    const std::vector<std::string>& subs = References2D.getSubValues();
+    std::vector<std::string> fps;
+    fps.reserve(subs.size());
+    for (const auto& sub : subs) {
+        fps.push_back(fingerprintForSub(dvp, sub));
+    }
+    // Only persist if the list is different -- avoids an unnecessary property
+    // change (and re-recompute) on every execute.
+    if (fps != ReferenceFingerprints2D.getValues()) {
+        ReferenceFingerprints2D.setValues(fps);
+    }
+}
+
+//! Refresh fingerprints, but only if the references currently resolve. If
+//! any index is stale, leave the stored fingerprints alone so tryReconcile
+//! can still use them.
+void DrawViewDimension::updateFingerprints2D()
+{
+    if (isRestoring()) {
+        return;
+    }
+    DrawViewPart* dvp = getViewPart();
+    if (!dvp || !dvp->hasGeometry()) {
+        return;
+    }
+    const std::vector<std::string>& subs = References2D.getSubValues();
+    if (subs.empty()) {
+        if (!ReferenceFingerprints2D.getValues().empty()) {
+            ReferenceFingerprints2D.setValues(std::vector<std::string>{});
+        }
+        return;
+    }
+    // Skip update if even one sub is currently unresolvable -- we don't want
+    // to overwrite good fingerprints with blanks while HLR is mid-flux.
+    std::vector<std::string> fps;
+    fps.reserve(subs.size());
+    bool anyMissing = false;
+    for (const auto& sub : subs) {
+        std::string fp = fingerprintForSub(dvp, sub);
+        if (fp.empty() && !sub.empty()
+            && (DU::getGeomTypeFromName(sub) == "Edge"
+                || DU::getGeomTypeFromName(sub) == "Vertex")) {
+            anyMissing = true;
+            break;
+        }
+        fps.push_back(fp);
+    }
+    if (anyMissing) {
+        return;
+    }
+    if (fps != ReferenceFingerprints2D.getValues()) {
+        ReferenceFingerprints2D.setValues(fps);
+    }
+}
+
+//! Attempt to repair stale References2D indices by matching stored
+//! fingerprints against the current projected geometry. Returns true if any
+//! entry was patched. No-op when fingerprints are not available or the view
+//! has no geometry yet.
+bool DrawViewDimension::tryReconcileReferences2D()
+{
+    if (isRestoring()) {
+        return false;
+    }
+    DrawViewPart* dvp = getViewPart();
+    if (!dvp || !dvp->hasGeometry()) {
+        return false;
+    }
+    const std::vector<std::string>& subs = References2D.getSubValues();
+    const std::vector<std::string>& fps = ReferenceFingerprints2D.getValues();
+    if (subs.empty() || subs.size() != fps.size()) {
+        return false;
+    }
+
+    const BaseGeomPtrVector edges = dvp->getEdgeGeometry();
+    const std::vector<VertexPtr> verts = dvp->getVertexGeometry();
+
+    std::vector<std::string> newSubs = subs;
+    const std::vector<App::DocumentObject*> objs = References2D.getValues();
+    bool patched = false;
+
+    for (size_t i = 0; i < subs.size(); ++i) {
+        const std::string& sub = subs[i];
+        const std::string& fp = fps[i];
+        if (sub.empty() || fp.empty()) {
+            continue;
+        }
+        int idx = 0;
+        try {
+            idx = DU::getIndexFromName(sub);
+        }
+        catch (const Base::ValueError&) {
+            continue;
+        }
+        std::string geomType = DU::getGeomTypeFromName(sub);
+        if (geomType == "Edge") {
+            BaseGeomPtr geom = dvp->getGeomByIndex(idx);
+            if (geom) {
+                std::string currentFp = DU::edgeFingerprint(geom->getOCCEdge(),
+                                                            geomTypeToKind(geom->getGeomType()));
+                if (DU::fingerprintsNearExact(currentFp, fp)) {
+                    continue;  // still points at the right edge
+                }
+            }
+            // Find best-scoring candidate.
+            int bestIdx = -1;
+            double bestScore = std::numeric_limits<double>::max();
+            double runnerUp = std::numeric_limits<double>::max();
+            for (size_t k = 0; k < edges.size(); ++k) {
+                if (!edges[k]) {
+                    continue;
+                }
+                std::string candFp = DU::edgeFingerprint(edges[k]->getOCCEdge(),
+                                                         geomTypeToKind(edges[k]->getGeomType()));
+                double s = DU::fingerprintScore(candFp, fp);
+                if (s < 0.0) {
+                    continue;
+                }
+                if (s < bestScore) {
+                    runnerUp = bestScore;
+                    bestScore = s;
+                    bestIdx = static_cast<int>(k);
+                }
+                else if (s < runnerUp) {
+                    runnerUp = s;
+                }
+            }
+            // Accept only if the best match is clearly better than the runner-up
+            // and the mid-point drift is within a reasonable page-space budget.
+            const double acceptThreshold = 5.0;  // mm in page space
+            const double ambiguityMargin = 0.25;  // best must be <= 75 % of runner-up
+            if (bestIdx >= 0 && bestScore <= acceptThreshold
+                && (runnerUp == std::numeric_limits<double>::max()
+                    || bestScore <= (1.0 - ambiguityMargin) * runnerUp)) {
+                newSubs[i] = DU::makeGeomName("Edge", bestIdx);
+                patched = true;
+            }
+        }
+        else if (geomType == "Vertex") {
+            VertexPtr vert = (idx >= 0 && static_cast<size_t>(idx) < verts.size()) ? verts[idx]
+                                                                                    : nullptr;
+            if (vert) {
+                std::string currentFp = DU::vertexFingerprint(vert->getOCCVertex());
+                if (DU::fingerprintsNearExact(currentFp, fp)) {
+                    continue;
+                }
+            }
+            int bestIdx = -1;
+            double bestScore = std::numeric_limits<double>::max();
+            double runnerUp = std::numeric_limits<double>::max();
+            for (size_t k = 0; k < verts.size(); ++k) {
+                if (!verts[k]) {
+                    continue;
+                }
+                std::string candFp = DU::vertexFingerprint(verts[k]->getOCCVertex());
+                double s = DU::fingerprintScore(candFp, fp);
+                if (s < 0.0) {
+                    continue;
+                }
+                if (s < bestScore) {
+                    runnerUp = bestScore;
+                    bestScore = s;
+                    bestIdx = static_cast<int>(k);
+                }
+                else if (s < runnerUp) {
+                    runnerUp = s;
+                }
+            }
+            const double acceptThreshold = 2.0;  // mm in page space
+            const double ambiguityMargin = 0.25;
+            if (bestIdx >= 0 && bestScore <= acceptThreshold
+                && (runnerUp == std::numeric_limits<double>::max()
+                    || bestScore <= (1.0 - ambiguityMargin) * runnerUp)) {
+                newSubs[i] = DU::makeGeomName("Vertex", bestIdx);
+                patched = true;
+            }
+        }
+    }
+
+    if (patched) {
+        Base::Console().log("DVD::tryReconcileReferences2D - %s: patched stale 2D refs "
+                            "via fingerprint match\n",
+                            getNameInDocument() ? getNameInDocument() : "<unnamed>");
+        References2D.setValues(objs, newSubs);
+    }
+    return patched;
 }
 
 
