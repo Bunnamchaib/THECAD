@@ -36,7 +36,6 @@ packages=(
   libocct-data-exchange-dev
   libocct-ocaf-dev
   libocct-visualization-dev
-  libopencv-dev
   libproj-dev
   libpcl-dev
   libpyside6-dev
@@ -53,6 +52,7 @@ packages=(
   ninja-build
   occt-draw
   pyside6-tools
+  python3-av
   python3-dev
   python3-defusedxml
   python3-git
